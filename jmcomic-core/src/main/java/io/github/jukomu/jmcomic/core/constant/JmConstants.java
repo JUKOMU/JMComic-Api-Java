@@ -33,7 +33,7 @@ public final class JmConstants {
     public static final String APP_TOKEN_SECRET_2 = "18comicAPPContent"; // 用于特殊接口
     public static final String APP_DATA_SECRET = "185Hcomic3PAPP7R";
     public static final String API_DOMAIN_SERVER_SECRET = "diosfjckwpqpdfjkvnqQjsik";
-    public static String APP_VERSION = "2.0.20";
+    public static String APP_VERSION = "2.1.14";
 
     // == 基础 API 端点路径 ==
     public static final String API_SETTING = "setting";
@@ -120,15 +120,26 @@ public final class JmConstants {
 
     // == 域名 ==
     public static List<String> DEFAULT_API_DOMAINS = Collections.unmodifiableList(List.of(
-            "www.cdnaspa.vip",
-            "www.cdnaspa.club",
-            "www.cdnplaystation6.org",
-            "www.cdnplaystation6.vip",
-            "www.cdnplaystation6.cc"
+            "www.cdnutc.club",
+            "www.cdnutc.cc",
+            "www.cdngwc.net",
+            "www.cdngwc.club",
+            "www.cdnutc.me"
     ));
 
     public static List<String> DEFAULT_IMAGE_DOMAINS = new CopyOnWriteArrayList<>(List.of(
+            "cdn-msp2.jmdanjonproxy.vip",
+            "cdn-msp12.jmdanjonproxy.xyz",
+            "cdn-msp3.jmapiproxy3.cc",
+            "tencent.jmdanjonproxy.xyz",
+            "cdn-msp3.jmapiproxy1.cc",
+            "cdn-msp3.jmdanjonproxy.vip",
+            "cdn-msp2.jmapiproxy3.cc",
+            "cdn-msp2.jmapiproxy1.cc",
+            "cdn-msp.jmdanjonproxy.vip",
             "cdn-msp.jmapiproxy1.cc",
+            "cdn-msp.jmapiproxy3.cc",
+            "cdn-msp.jmdanjonproxy.xyz",
             "cdn-msp.jmapiproxy2.cc",
             "cdn-msp2.jmapiproxy2.cc",
             "cdn-msp3.jmapiproxy2.cc",
@@ -138,7 +149,8 @@ public final class JmConstants {
 
     public static final List<String> API_URL_DOMAIN_SERVER_LIST = Collections.unmodifiableList(List.of(
             "https://rup4a04-c01.tos-ap-southeast-1.bytepluses.com/newsvr-2025.txt",
-            "https://rup4a04-c02.tos-cn-hongkong.bytepluses.com/newsvr-2025.txt"
+            "https://rup4a04-c02.tos-cn-hongkong.bytepluses.com/newsvr-2025.txt",
+            "https://rup4a04-c03.tos-cn-beijing.bytepluses.com.cn/newsvr-2025.txt"
     ));
 
     public static final String JM_REDIRECT_URL = PROTOCOL_HTTPS + "jm365.work/3YeBdF";
