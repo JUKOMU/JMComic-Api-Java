@@ -8,7 +8,7 @@
 
 ![Java](https://img.shields.io/badge/Java-17+-blue.svg)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Version](https://img.shields.io/badge/Version-v1.1.12-brightgreen.svg)
+![Version](https://img.shields.io/badge/Version-v1.1.13-brightgreen.svg)
 
 **A Java API library for fetching data from JMComic**
 
@@ -147,7 +147,7 @@ The core of this project is a **data acquisition and management tool**, not a ri
     <dependency>
         <groupId>io.github.jukomu</groupId>
         <artifactId>jmcomic-api</artifactId>
-        <version>v1.1.12</version>
+        <version>v1.1.13</version>
     </dependency>
    ```
 * Install jmcomic-core
@@ -155,7 +155,7 @@ The core of this project is a **data acquisition and management tool**, not a ri
     <dependency>
         <groupId>io.github.jukomu</groupId>
         <artifactId>jmcomic-core</artifactId>
-        <version>v1.1.12</version>
+        <version>v1.1.13</version>
     </dependency>
    ```
 * (Android platform) Install jmcomic-android-support
@@ -163,7 +163,7 @@ The core of this project is a **data acquisition and management tool**, not a ri
     <dependency>
         <groupId>io.github.jukomu</groupId>
         <artifactId>jmcomic-android-support</artifactId>
-        <version>v1.1.12</version>
+        <version>v1.1.13</version>
     </dependency>
    ```
 

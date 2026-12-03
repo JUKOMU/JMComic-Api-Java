@@ -4,7 +4,7 @@
 
 [![Java](https://img.shields.io/badge/Java-17+-blue.svg)](https://openjdk.org/)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/Version-v1.1.12-brightgreen.svg)](https://github.com/JUKOMU/JMComic-Api-Java)
+[![Version](https://img.shields.io/badge/Version-v1.1.13-brightgreen.svg)](https://github.com/JUKOMU/JMComic-Api-Java)
 
 ---
 
@@ -43,7 +43,7 @@ jmcomic-android-support → Android 平台适配
 <dependency>
     <groupId>io.github.jukomu</groupId>
     <artifactId>jmcomic-core</artifactId>
-    <version>v1.1.12</version>
+    <version>v1.1.13</version>
 </dependency>
 ```
 

@@ -6,7 +6,7 @@
     <parent>
         <groupId>io.github.jukomu</groupId>
         <artifactId>jmcomic-api-java</artifactId>
-        <version>v1.1.12</version>
+        <version>v1.1.13</version>
     </parent>
 
     <artifactId>jmcomic-sample</artifactId>
