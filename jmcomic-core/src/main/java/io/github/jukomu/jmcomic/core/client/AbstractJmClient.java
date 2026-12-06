@@ -239,14 +239,12 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
      * value -> 失败计数，0 表示正常，-1 表示不可达
      */
     public Map<String, Integer> getDomainStates() {
-        Map<String, Integer> domainStates = Map.copyOf(this.domainManager.getDomainStates());
+        Map<String, Integer> domainStates = new HashMap<>(this.domainManager.getDomainStates());
         boolean allDeadFallback = this.domainManager.isAllDeadFallback();
         if (allDeadFallback) {
-            for (Map.Entry<String, Integer> entry : domainStates.entrySet()) {
-                entry.setValue(-1);
-            }
+            domainStates.replaceAll((domain, count) -> -1);
         }
-        return domainStates;
+        return Map.copyOf(domainStates);
     }
 
     public void useDomain(String domain) {
