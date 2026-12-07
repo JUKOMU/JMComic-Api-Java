@@ -53,6 +53,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     private boolean loginPending;
     private boolean clientClosed;
     private long authChange;
+    private HttpUrl loginUrl;
     private final ThreadLocal<Boolean> recovering = new ThreadLocal<>();
     // 最近一次绑定保留到会话被替换，以便换号失败后核对已关闭的授权。
     private Binding binding;
@@ -478,8 +479,9 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 Thread.currentThread().interrupt();
                 throw new JmComicException("Interrupted while waiting for session recovery", e);
             } catch (ExecutionException e) {
-                if (e.getCause() instanceof RuntimeException failure) throw failure;
                 if (e.getCause() instanceof Error error) throw error;
+                if (!owner.isCurrent()) return false;
+                if (e.getCause() instanceof RuntimeException failure) throw failure;
                 throw new JmComicException("Session recovery failed", e.getCause());
             }
         }
@@ -497,7 +499,13 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         }
     }
 
-    private void commitLoginCookies(LoginCookies cookies) {
+    private LoginCookies loginCookies(HttpUrl url) {
+        if (bindingRequired) return new LoginCookies(new CookieManager(null, CookiePolicy.ACCEPT_ALL));
+        CookieJar jar = httpClient.cookieJar();
+        return jar instanceof JavaNetCookieJar ? new LoginCookies(copyCookies(url)) : new LoginCookies(jar);
+    }
+
+    private void commitLogin(LoginCookies cookies, LoginResult result) {
         if (bindingRequired) {
             CookieManager next = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
             CookieJar jar = new JavaNetCookieJar(next);
@@ -506,6 +514,8 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         } else {
             cookies.commitTo(httpClient.cookieJar());
         }
+        loginUrl = result.url().resolve("/" + JmConstants.API_LOGIN);
+        loginHost = loginUrl.host();
     }
 
     private boolean restore(Binding owner, String failedHost) {
@@ -518,20 +528,17 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         HttpUrl url;
         String username;
         String password;
-        boolean controlled;
         synchronized (this) {
             if (binding != owner || owner.closed) return false;
             url = newHttpUrlBuilder().host(chosen).addPathSegment(JmConstants.API_LOGIN).build();
-            controlled = bindingRequired;
-            if (controlled) {
-                String host = url.host();
-                if (isManualDomain() && !host.equals(newHttpUrlBuilder().build().host())) return false;
-                domainManager.requireCandidateDomain(host);
-            }
+            String host = url.host();
+            if (isManualDomain() && !host.equals(newHttpUrlBuilder().build().host())) return false;
+            if (bindingRequired) domainManager.requireCandidateDomain(host);
+            if (host.equals(loginHost)) url = loginUrl;
             username = cachedUserName;
             password = decryptPasswordFromMemory();
             if (StringUtils.isBlank(password)) return false;
-            cookies = new LoginCookies(controlled ? CookieJar.NO_COOKIES : httpClient.cookieJar());
+            cookies = loginCookies(url);
             client = httpClient.newBuilder().cookieJar(cookies).build();
         }
 
@@ -546,8 +553,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
             if (!username.equals(result.user().username())) {
                 throw new ResponseException("Recovered login belongs to a different user");
             }
-            commitLoginCookies(cookies);
-            loginHost = result.host();
+            commitLogin(cookies, result);
             owner.round = new RecoveryRound(owner);
             return true;
         }
@@ -569,20 +575,19 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         HttpUrl url;
         synchronized (this) {
             if (clientClosed) throw new IllegalStateException("Client is closed");
+            url = newHttpUrlBuilder().addPathSegment(JmConstants.API_LOGIN).build();
+            cookies = loginCookies(url);
+            client = httpClient.newBuilder().cookieJar(cookies).build();
             if (binding != null) binding.close();
             change = ++authChange;
             loginPending = true;
-            cookies = new LoginCookies(bindingRequired ? CookieJar.NO_COOKIES : httpClient.cookieJar());
-            client = httpClient.newBuilder().cookieJar(cookies).build();
-            url = newHttpUrlBuilder().addPathSegment(JmConstants.API_LOGIN).build();
         }
         try {
             LoginResult result = requestLogin(client, url, username, password, null);
             synchronized (this) {
                 if (authChange != change) throw new IllegalStateException("Login was superseded");
                 encryptedPassword = encryptPasswordInMemory(password);
-                commitLoginCookies(cookies);
-                loginHost = result.host();
+                commitLogin(cookies, result);
                 cacheUsername(result.user().username());
                 autoLoginRefreshAllowed = StringUtils.isNotBlank(cachedUserName) && encryptedPassword != null;
                 binding = null;
@@ -598,7 +603,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         }
     }
 
-    private record LoginResult(JmUserInfo user, String host) {
+    private record LoginResult(JmUserInfo user, HttpUrl url) {
     }
 
     private LoginResult requestLogin(OkHttpClient client, HttpUrl url, String username, String password,
@@ -658,7 +663,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 Cookie cookie = new Cookie.Builder().name("AVS").value(avs).domain(host).path("/").build();
                 client.cookieJar().saveFromResponse(actual, List.of(cookie));
             }
-            return new LoginResult(userInfo, host);
+            return new LoginResult(userInfo, actual);
         } catch (ResponseException e) {
             logger.error("Failed to login with error message :{}", e.getMessage());
             throw e;
@@ -891,31 +896,28 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     /**
-     * 撤销续登授权并向原会话发送注销请求。受控模式下先清理本地会话和凭据。
+     * 先清理本地会话、凭据和续登授权，再使用原会话的 Cookie 发送注销请求。
      */
     @Override
     public void logout() {
         OkHttpClient previous;
         HttpUrl url;
-        long change;
-        boolean controlled;
         synchronized (this) {
-            previous = httpClient;
             url = newHttpUrlBuilder().addPathSegment(JmConstants.API_MEMBER_LOGOUT).build();
-            controlled = bindingRequired;
-            if (binding != null) binding.close();
-            change = ++authChange;
-            loginPending = true;
-            if (controlled) clearAllSession();
-        }
-        try {
-            sendApiRequest(previous, url, new FormBody.Builder().build(), JmConstants.APP_TOKEN_SECRET, null)
-                    .requireSuccess();
-        } finally {
-            synchronized (this) {
-                if (!controlled && change == authChange) clearAllSession();
+            if (loginUrl != null && url.host().equals(loginHost)) {
+                url = loginUrl.resolve("/" + JmConstants.API_MEMBER_LOGOUT);
+            }
+            try {
+                previous = httpClient;
+                if (!bindingRequired) {
+                    previous = httpClient.newBuilder().cookieJar(new JavaNetCookieJar(copyCookies(url))).build();
+                }
+            } finally {
+                clearAllSession();
             }
         }
+        sendApiRequest(previous, url, new FormBody.Builder().build(), JmConstants.APP_TOKEN_SECRET, null)
+                .requireSuccess();
     }
 
     @Override
@@ -923,6 +925,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         ++authChange;
         loginPending = false;
         binding = null;
+        loginUrl = null;
         // 在途请求继续使用旧 CookieJar，迟到的 Set-Cookie 只能写入旧会话。
         if (bindingRequired || clientClosed) replaceCookieManager(new CookieManager(null, CookiePolicy.ACCEPT_ALL));
         super.clearActiveSession();
@@ -930,16 +933,20 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
     /**
      * 替换客户端的 Cookie。默认模式保留当前登录凭据和续登资格；
-     * 受控模式在导入前清除原会话的登录凭据和续登绑定。
+     * 受控模式在导入前清除原会话的登录凭据和续登绑定。导入的 Cookie 适用于原自动线路时保留该域名。
      *
      * @param cookies 按所属域名导入的 Cookie；传入空列表或 {@code null} 时清空 Cookie
      */
     @Override
     public synchronized void setCookies(List<Cookie> cookies) {
-        if (bindingRequired) {
-            clearAllSession();
+        if (!bindingRequired) {
+            super.setCookies(cookies);
+            return;
         }
+        HttpUrl previous = newHttpUrlBuilder().build();
+        clearAllSession();
         super.setCookies(cookies);
+        if (!isManualDomain() && hasCookiesForHost(previous)) loginHost = previous.host();
     }
 
     /**
@@ -1901,18 +1908,23 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
             if (round == null || !response.isLoginRequired()) throw expired;
             String host = response.<Response>getRawResponse().request().url().host();
             if (!round.recover(host)) throw expired;
-            boolean pinHost;
+            CookieJar destination;
+            LoginCookies cookies;
             synchronized (this) {
                 if (binding != round.owner || binding.closed) throw expired;
-                url = url.newBuilder().host(loginHost).build();
-                client = httpClient;
-                pinHost = bindingRequired;
+                url = url.newBuilder().scheme(loginUrl.scheme()).host(loginUrl.host()).port(loginUrl.port()).build();
+                destination = httpClient.cookieJar();
+                cookies = new LoginCookies(copyCookies(url));
+                client = httpClient.newBuilder().cookieJar(cookies).build();
             }
             JmApiResponse retry;
             try {
-                retry = sendApiRequest(client, url, body, secret, pinHost ? round.owner : null);
+                retry = sendApiRequest(client, url, body, secret, round.owner);
             } catch (RecoveryRevokedException revoked) {
                 throw expired;
+            }
+            synchronized (this) {
+                if (round.owner.isCurrent()) cookies.commitTo(destination);
             }
             retry.requireSuccess();
             return retry;
@@ -1922,6 +1934,10 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     private static final class RecoveryRevokedException extends RuntimeException {
     }
 
+    private static boolean sameOrigin(HttpUrl first, HttpUrl second) {
+        return first.port() == second.port() && first.scheme().equals(second.scheme()) && first.host().equals(second.host());
+    }
+
     private JmApiResponse sendApiRequest(OkHttpClient client, HttpUrl url, RequestBody body, String secret,
                                          Binding authorization) {
         String timestamp = String.valueOf(Instant.now().getEpochSecond());
@@ -1929,19 +1945,23 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         Request.Builder builder = body == null ? getGetRequestBuilder(url) : getPostRequestBuilder(url, body);
         Request request = addAppHeader(builder, token[0], token[1]).build();
         if (authorization != null) {
-            OkHttpClient.Builder guarded = client.newBuilder();
-            if (authorization.selectDomain == null) {
-                // 默认续登沿用客户端的同主机重定向设置，并要求传输协议一致。
-                guarded.followSslRedirects(false);
-            } else {
-                guarded.followRedirects(false);
-            }
-            client = guarded.addNetworkInterceptor(chain -> {
+            boolean followRedirects = client.followRedirects();
+            client = client.newBuilder().addNetworkInterceptor(chain -> {
                 if (!authorization.isCurrent()) throw new RecoveryRevokedException();
-                if (!url.host().equals(chain.request().url().host())) {
-                    throw new IOException("Recovery request was routed to a different host");
+                HttpUrl target = chain.request().url();
+                if (!sameOrigin(url, target)) {
+                    throw new NetworkException("Recovery request was routed to a different origin");
                 }
-                return chain.proceed(chain.request());
+                Response response = chain.proceed(chain.request());
+                String location = response.header("Location");
+                if (followRedirects && response.isRedirect() && location != null) {
+                    HttpUrl next = target.resolve(location);
+                    if (next != null && !sameOrigin(target, next)) {
+                        response.close();
+                        throw new NetworkException("Cross-origin redirect during session recovery");
+                    }
+                }
+                return response;
             }).build();
         }
         try (Response response = client.newCall(request).execute()) {

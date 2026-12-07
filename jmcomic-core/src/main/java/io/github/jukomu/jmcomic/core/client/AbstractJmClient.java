@@ -41,6 +41,10 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import java.io.IOException;
 import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.net.CookieStore;
+import java.net.HttpCookie;
+import java.net.URI;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -426,6 +430,42 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
         OkHttpClient client = httpClient.newBuilder().cookieJar(new JavaNetCookieJar(next)).build();
         cookieManager = next;
         httpClient = client;
+    }
+
+    /**
+     * 复制当前会话的 Cookie，供独立请求使用。Java 网络容器中的 Cookie 保留原始作用域和到期时间。
+     *
+     * @param url 本次请求的地址，自定义 CookieJar 按此地址提供 Cookie
+     * @return 可独立读写的 Cookie 容器
+     */
+    protected final synchronized CookieManager copyCookies(HttpUrl url) {
+        CookieManager copy = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        CookieJar original = httpClient.cookieJar();
+        if (original instanceof JavaNetCookieJar) {
+            CookieStore source = cookieManager.getCookieStore();
+            CookieStore target = copy.getCookieStore();
+            // CookieStore 允许只按 Domain 保存，不关联任何 URI。
+            for (HttpCookie cookie : source.getCookies().toArray(HttpCookie[]::new)) {
+                target.add(null, (HttpCookie) cookie.clone());
+            }
+            for (URI origin : source.getURIs()) {
+                // JDK 以 HTTP URI 索引主机，使用 HTTPS 查询才能一并复制 Secure Cookie。
+                URI secure = new HttpUrl.Builder().scheme("https").host(origin.getHost()).build().uri();
+                for (HttpCookie cookie : source.get(secure)) {
+                    target.add(origin, (HttpCookie) cookie.clone());
+                }
+            }
+        } else {
+            new JavaNetCookieJar(copy).saveFromResponse(url, original.loadForRequest(url));
+        }
+        return copy;
+    }
+
+    /**
+     * 判断当前容器中是否有适用于指定主机的 Cookie，包括仅适用于特定路径的 Cookie。
+     */
+    protected final synchronized boolean hasCookiesForHost(HttpUrl url) {
+        return !cookieManager.getCookieStore().get(url.uri()).isEmpty();
     }
 
     /**

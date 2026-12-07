@@ -11,16 +11,24 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 单次同步登录的 Cookie 变更，解析并接受登录结果后才提交给活动会话。
+ * 暂存一次登录或重放收到的 Cookie，确认会话仍有效后才提交。
  */
 final class LoginCookies implements CookieJar {
     private record Update(HttpUrl url, List<Cookie> cookies) {
     }
 
+    private final CookieJar local;
     private final CookieJar initial;
     private final List<Update> updates = new ArrayList<>();
 
+    LoginCookies(CookieManager snapshot) {
+        this.local = new JavaNetCookieJar(snapshot);
+        this.initial = null;
+    }
+
+    // 调用方自定义的 CookieJar 只能按实际请求地址读取。
     LoginCookies(CookieJar initial) {
+        this.local = null;
         this.initial = initial;
     }
 
@@ -32,9 +40,9 @@ final class LoginCookies implements CookieJar {
      */
     @Override
     public List<Cookie> loadForRequest(HttpUrl url) {
+        if (local != null) return local.loadForRequest(url);
         List<Cookie> original = initial.loadForRequest(url);
         if (updates.isEmpty()) return original;
-        // 登录过程中的重定向或传输重试也要看到前一个响应设置的 Cookie。
         CookieJar view = new JavaNetCookieJar(new CookieManager(null, CookiePolicy.ACCEPT_ALL));
         view.saveFromResponse(url, original);
         commitTo(view);
@@ -49,6 +57,7 @@ final class LoginCookies implements CookieJar {
      */
     @Override
     public void saveFromResponse(HttpUrl url, List<Cookie> cookies) {
+        if (local != null) local.saveFromResponse(url, cookies);
         updates.add(new Update(url, cookies));
     }
 
