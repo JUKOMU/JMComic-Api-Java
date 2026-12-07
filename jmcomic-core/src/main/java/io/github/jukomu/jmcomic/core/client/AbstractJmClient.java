@@ -41,6 +41,10 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import java.io.IOException;
 import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.net.CookieStore;
+import java.net.HttpCookie;
+import java.net.URI;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -72,11 +76,11 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
 
     private final Logger logger = LoggerFactory.getLogger(AbstractJmClient.class);
     protected final JmConfiguration config;
-    protected final OkHttpClient httpClient;
+    protected volatile OkHttpClient httpClient;
     private final ExecutorService internalExecutor;
     private final boolean isExternalExecutor;
     protected volatile String loggedInUserName;
-    private final CookieManager cookieManager;
+    private CookieManager cookieManager;
     protected final JmDomainManager domainManager;
     protected final CachePool<CacheKey, Object> cachePool;
     private final DownloadManager downloadManager;
@@ -247,20 +251,33 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
         return Map.copyOf(domainStates);
     }
 
-    public void useDomain(String domain) {
-        Objects.requireNonNull(domain, "domain");
-        if (!domainManager.getDomains().contains(domain)) {
-            throw new IllegalArgumentException("Domain is not in the current domain list: " + domain);
-        }
-        String oldDomain = this.selectedDomain;
-        if (domain.equals(oldDomain)) {
+    /**
+     * 手动选择请求域名。从自动模式切入或更换手动域名时，清理当前活动会话。
+     *
+     * @param domain 当前候选列表中的域名
+     * @throws IllegalArgumentException 域名不在当前候选列表中
+     * @throws NullPointerException     域名为 {@code null}
+     */
+    public synchronized void useDomain(String domain) {
+        String candidate = domainManager.requireCandidateDomain(domain);
+        if (candidate.equals(this.selectedDomain)) {
             return;
         }
-        this.selectedDomain = domain;
+        this.selectedDomain = candidate;
         clearActiveSession();
     }
 
-    public void useAutoDomain() {
+    /**
+     * 当前是否使用调用方手动指定的域名。
+     */
+    protected final boolean isManualDomain() {
+        return selectedDomain != null;
+    }
+
+    /**
+     * 启用自动选域。从手动模式切回时清理当前活动会话。
+     */
+    public synchronized void useAutoDomain() {
         if (this.selectedDomain == null) {
             return;
         }
@@ -406,13 +423,63 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
 
     // == 会话管理层 (公共实现) ==
 
-    public List<Cookie> getCookies() {
+    /**
+     * 将请求使用的 CookieJar 和本地管理 Cookie 的容器一起切换到新的会话。
+     */
+    protected final synchronized void replaceCookieManager(CookieManager next) {
+        OkHttpClient client = httpClient.newBuilder().cookieJar(new JavaNetCookieJar(next)).build();
+        cookieManager = next;
+        httpClient = client;
+    }
+
+    /**
+     * 复制当前会话的 Cookie，供独立请求使用。Java 网络容器中的 Cookie 保留原始作用域和到期时间。
+     *
+     * @param url 本次请求的地址，自定义 CookieJar 按此地址提供 Cookie
+     * @return 可独立读写的 Cookie 容器
+     */
+    protected final synchronized CookieManager copyCookies(HttpUrl url) {
+        CookieManager copy = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        CookieJar original = httpClient.cookieJar();
+        if (original instanceof JavaNetCookieJar) {
+            CookieStore source = cookieManager.getCookieStore();
+            CookieStore target = copy.getCookieStore();
+            // CookieStore 允许只按 Domain 保存，不关联任何 URI。
+            for (HttpCookie cookie : source.getCookies().toArray(HttpCookie[]::new)) {
+                target.add(null, (HttpCookie) cookie.clone());
+            }
+            for (URI origin : source.getURIs()) {
+                // JDK 以 HTTP URI 索引主机，使用 HTTPS 查询才能一并复制 Secure Cookie。
+                URI secure = new HttpUrl.Builder().scheme("https").host(origin.getHost()).build().uri();
+                for (HttpCookie cookie : source.get(secure)) {
+                    target.add(origin, (HttpCookie) cookie.clone());
+                }
+            }
+        } else {
+            new JavaNetCookieJar(copy).saveFromResponse(url, original.loadForRequest(url));
+        }
+        return copy;
+    }
+
+    /**
+     * 判断当前容器中是否有适用于指定主机的 Cookie，包括仅适用于特定路径的 Cookie。
+     */
+    protected final synchronized boolean hasCookiesForHost(HttpUrl url) {
+        return !cookieManager.getCookieStore().get(url.uri()).isEmpty();
+    }
+
+    /**
+     * 读取当前请求域名根路径适用的 Cookie。
+     *
+     * @return CookieJar 为该地址选出的 Cookie 列表
+     */
+    public synchronized List<Cookie> getCookies() {
         CookieJar cookieJar = httpClient.cookieJar();
         HttpUrl dummyUrl = newHttpUrlBuilder().build();
         return cookieJar.loadForRequest(dummyUrl);
     }
 
-    public void setCookies(List<Cookie> cookies) {
+    public synchronized void setCookies(List<Cookie> cookies) {
         // 清除所有 cookies
         this.cookieManager.getCookieStore().removeAll();
 

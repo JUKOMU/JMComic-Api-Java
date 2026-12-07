@@ -10,6 +10,7 @@ import okhttp3.ResponseBody;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
@@ -140,7 +141,7 @@ public class CommonResponse {
                         // 如果响应已被关闭，返回空内容
                         cachedContent = new byte[0];
                     } catch (IOException e) {
-                        throw new RuntimeException(e);
+                        throw new UncheckedIOException(e);
                     }
                 }
             }
