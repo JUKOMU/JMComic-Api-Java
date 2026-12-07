@@ -3,6 +3,7 @@ package io.github.jukomu.jmcomic.core.client.impl;
 import com.google.gson.*;
 import io.github.jukomu.jmcomic.api.client.JmCreatorClient;
 import io.github.jukomu.jmcomic.api.client.JmNovelClient;
+import io.github.jukomu.jmcomic.api.client.SessionRecovery;
 import io.github.jukomu.jmcomic.api.enums.*;
 import io.github.jukomu.jmcomic.api.exception.*;
 import io.github.jukomu.jmcomic.api.model.*;
@@ -23,14 +24,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.CookieManager;
-import java.net.MalformedURLException;
+import java.net.CookiePolicy;
 import java.net.URI;
-import java.net.URL;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.function.Function;
 
 /**
  * @author JUKOMU
@@ -44,6 +49,13 @@ import java.util.Random;
 public final class JmApiClient extends AbstractJmClient implements JmNovelClient, JmCreatorClient {
 
     private static final Logger logger = LoggerFactory.getLogger(JmApiClient.class);
+    private boolean bindingRequired;
+    private boolean loginPending;
+    private boolean clientClosed;
+    private long authChange;
+    private final ThreadLocal<Boolean> recovering = new ThreadLocal<>();
+    // 最近一次绑定保留到会话被替换，以便换号失败后核对已关闭的授权。
+    private Binding binding;
 
     public JmApiClient(JmConfiguration config, OkHttpClient httpClient, CookieManager cookieManager, JmDomainManager domainManager) {
         super(config, httpClient, cookieManager, domainManager);
@@ -352,17 +364,253 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
     // == 会话管理层实现 ==
 
+    /**
+     * 在客户端发布给业务线程前调用。此设置对客户端终身有效，关闭绑定后也不会转回隐式续登。
+     */
+    public synchronized void requireSessionRecoveryBinding() {
+        if (!bindingRequired) {
+            bindingRequired = true;
+            binding = null;
+        }
+    }
+
+    /**
+     * 为当前已登录会话建立新授权。
+     * 替换绑定会立即撤销上一次授权。选域函数在请求线程、客户端锁外执行。
+     * 需要网络探测时，请使用独立于本客户端续登流程的通道。回调等待的任务也必须能独立完成；
+     * 依赖本轮续登的请求会等待回调返回。同线程再次进入本客户端的续登流程会抛出
+     * {@link IllegalStateException}。
+     *
+     * @param selectDomain 根据失效域名选择续登域名；主动续登时传入当前登录域名。
+     *                     返回原域名或其他候选域名表示同意续登，返回 {@code null} 表示拒绝
+     * @return 供调用方主动续登或撤销本次授权的绑定
+     * @throws NullPointerException  选域函数为 {@code null}
+     * @throws IllegalStateException 登录尚未提交或当前会话缺少登录凭据
+     */
+    public synchronized SessionRecovery bindSessionRecovery(Function<String, String> selectDomain) {
+        Objects.requireNonNull(selectDomain, "selectDomain");
+        if (loginPending || !autoLoginRefreshAllowed) {
+            throw new IllegalStateException("No committed login with session credentials");
+        }
+        requireSessionRecoveryBinding();
+        binding = new Binding(selectDomain);
+        return binding;
+    }
+
+    /**
+     * 为换号失败后保留的原会话重新授权。调用方应先确认业务层仍接受该会话。
+     * 新绑定只授权之后发出的请求。
+     *
+     * @param previous     本客户端最近关闭的绑定，用于核对原会话身份
+     * @param selectDomain 新绑定的选域函数，语义同 {@link #bindSessionRecovery(Function)}
+     * @return 新绑定；原绑定不匹配、登录正在进行或原会话已无法续登时返回 {@code null}
+     * @throws NullPointerException 满足重新绑定条件，但选域函数为 {@code null}
+     */
+    public synchronized SessionRecovery tryRebindSessionRecovery(SessionRecovery previous,
+                                                                 Function<String, String> selectDomain) {
+        if (binding == null || binding != previous || !binding.closed || loginPending || !autoLoginRefreshAllowed) {
+            return null;
+        }
+        return bindSessionRecovery(selectDomain);
+    }
+
+    private final class Binding implements SessionRecovery {
+        private final Function<String, String> selectDomain;
+        private boolean closed;
+        private RecoveryRound round = new RecoveryRound(this);
+
+        Binding(Function<String, String> selectDomain) {
+            this.selectDomain = selectDomain;
+        }
+
+        boolean isCurrent() {
+            synchronized (JmApiClient.this) {
+                return binding == this && !closed;
+            }
+        }
+
+        /**
+         * 使用当前登录域名发起续登，与持有本轮授权的请求共享结果。
+         */
+        @Override
+        public boolean recover() {
+            RecoveryRound original;
+            String host;
+            synchronized (JmApiClient.this) {
+                if (binding != this || closed) return false;
+                original = round;
+                host = loginHost;
+            }
+            return original.recover(host);
+        }
+
+        /**
+         * 撤销此绑定的主动续登和请求重放授权。重复调用只作用于此绑定。
+         */
+        @Override
+        public void close() {
+            synchronized (JmApiClient.this) {
+                closed = true;
+            }
+        }
+    }
+
+    // 每次发送都持有当时的轮次，迟到的失效响应和并发等待者共享其结果。
+    private final class RecoveryRound {
+        private final Binding owner;
+        private FutureTask<Boolean> attempt;
+
+        RecoveryRound(Binding owner) {
+            this.owner = owner;
+        }
+
+        boolean recover(String host) {
+            if (Boolean.TRUE.equals(recovering.get())) {
+                throw new IllegalStateException("Session recovery cannot re-enter the same client");
+            }
+            synchronized (this) {
+                if (attempt == null) attempt = new FutureTask<>(() -> runRecovery(host));
+            }
+            attempt.run();
+            try {
+                return attempt.get() && owner.isCurrent();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new JmComicException("Interrupted while waiting for session recovery", e);
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof RuntimeException failure) throw failure;
+                if (e.getCause() instanceof Error error) throw error;
+                throw new JmComicException("Session recovery failed", e.getCause());
+            }
+        }
+
+        private boolean runRecovery(String host) {
+            recovering.set(true);
+            try {
+                return restore(owner, host);
+            } finally {
+                recovering.remove();
+                synchronized (JmApiClient.this) {
+                    if (owner.round == this) owner.round = new RecoveryRound(owner);
+                }
+            }
+        }
+    }
+
+    private void commitLoginCookies(LoginCookies cookies) {
+        if (bindingRequired) {
+            CookieManager next = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+            CookieJar jar = new JavaNetCookieJar(next);
+            cookies.commitTo(jar);
+            replaceCookieManager(next);
+        } else {
+            cookies.commitTo(httpClient.cookieJar());
+        }
+    }
+
+    private boolean restore(Binding owner, String failedHost) {
+        if (!owner.isCurrent()) return false;
+        String chosen = owner.selectDomain == null ? loginHost : owner.selectDomain.apply(failedHost);
+        if (chosen == null) return false;
+
+        LoginCookies cookies;
+        OkHttpClient client;
+        HttpUrl url;
+        String username;
+        String password;
+        boolean controlled;
+        synchronized (this) {
+            if (binding != owner || owner.closed) return false;
+            url = newHttpUrlBuilder().host(chosen).addPathSegment(JmConstants.API_LOGIN).build();
+            controlled = bindingRequired;
+            if (controlled) {
+                String host = url.host();
+                if (isManualDomain() && !host.equals(newHttpUrlBuilder().build().host())) return false;
+                domainManager.requireCandidateDomain(host);
+            }
+            username = cachedUserName;
+            password = decryptPasswordFromMemory();
+            if (StringUtils.isBlank(password)) return false;
+            cookies = new LoginCookies(controlled ? CookieJar.NO_COOKIES : httpClient.cookieJar());
+            client = httpClient.newBuilder().cookieJar(cookies).build();
+        }
+
+        LoginResult result;
+        try {
+            result = requestLogin(client, url, username, password, owner);
+        } catch (RecoveryRevokedException revoked) {
+            return false;
+        }
+        synchronized (this) {
+            if (binding != owner || owner.closed) return false;
+            if (!username.equals(result.user().username())) {
+                throw new ResponseException("Recovered login belongs to a different user");
+            }
+            commitLoginCookies(cookies);
+            loginHost = result.host();
+            owner.round = new RecoveryRound(owner);
+            return true;
+        }
+    }
+
+    /**
+     * 登录并在服务端响应解析成功后提交新会话。发起登录时即撤销旧的续登绑定。
+     *
+     * @param username 登录用户名
+     * @param password 登录密码
+     * @return 服务端返回的用户信息
+     * @throws IllegalStateException 客户端已关闭，或本次登录已被后续会话操作取代
+     */
     @Override
     public JmUserInfo login(String username, String password) {
-        HttpUrl url = newHttpUrlBuilder().addPathSegment(JmConstants.API_LOGIN).build();
+        long change;
+        OkHttpClient client;
+        LoginCookies cookies;
+        HttpUrl url;
+        synchronized (this) {
+            if (clientClosed) throw new IllegalStateException("Client is closed");
+            if (binding != null) binding.close();
+            change = ++authChange;
+            loginPending = true;
+            cookies = new LoginCookies(bindingRequired ? CookieJar.NO_COOKIES : httpClient.cookieJar());
+            client = httpClient.newBuilder().cookieJar(cookies).build();
+            url = newHttpUrlBuilder().addPathSegment(JmConstants.API_LOGIN).build();
+        }
+        try {
+            LoginResult result = requestLogin(client, url, username, password, null);
+            synchronized (this) {
+                if (authChange != change) throw new IllegalStateException("Login was superseded");
+                encryptedPassword = encryptPasswordInMemory(password);
+                commitLoginCookies(cookies);
+                loginHost = result.host();
+                cacheUsername(result.user().username());
+                autoLoginRefreshAllowed = StringUtils.isNotBlank(cachedUserName) && encryptedPassword != null;
+                binding = null;
+                return result.user();
+            }
+        } finally {
+            synchronized (this) {
+                if (authChange == change) {
+                    loginPending = false;
+                    if (!bindingRequired && autoLoginRefreshAllowed) binding = new Binding(null);
+                }
+            }
+        }
+    }
 
+    private record LoginResult(JmUserInfo user, String host) {
+    }
+
+    private LoginResult requestLogin(OkHttpClient client, HttpUrl url, String username, String password,
+                                     Binding authorization) {
         RequestBody formBody = new FormBody.Builder()
                 .add("username", username)
                 .add("password", password)
                 .build();
 
         try {
-            JmApiResponse jmApiResponse = executePostRequest(url, formBody);
+            JmApiResponse jmApiResponse = sendApiRequest(client, url, formBody, JmConstants.APP_TOKEN_SECRET, authorization);
+            jmApiResponse.requireSuccess();
             String decodedData = jmApiResponse.getDecodedData();
             JsonObject jsonObject = JsonParser.parseString(decodedData).getAsJsonObject();
 
@@ -403,34 +651,14 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                     albumFavoritesMax
             );
 
-            String host = JmConstants.PLACEHOLDER_HOST;
-            try {
-                URL url1 = new URL(jmApiResponse.getRedirectUrl());
-                host = url1.getHost();
-                this.loginHost = host;
-            } catch (MalformedURLException ignored) {}
-
-            this.encryptedPassword = encryptPasswordInMemory(password);
-
-            // 提取 's' 字段并创建 AVS Cookie
-            String avsCookieValue = jsonObject.has("s") && !jsonObject.get("s").isJsonNull() ? jsonObject.get("s").getAsString() : null;
-            if (StringUtils.isNotBlank(avsCookieValue)) {
-                Cookie avsCookie = new Cookie.Builder()
-                        .name("AVS")
-                        .value(avsCookieValue)
-                        .domain(host)
-                        .path("/")
-                        .build();
-                httpClient.cookieJar().saveFromResponse(newHttpUrlBuilder().build(), List.of(avsCookie));
+            HttpUrl actual = jmApiResponse.<Response>getRawResponse().request().url();
+            String host = actual.host();
+            String avs = jsonObject.has("s") && !jsonObject.get("s").isJsonNull() ? jsonObject.get("s").getAsString() : null;
+            if (StringUtils.isNotBlank(avs)) {
+                Cookie cookie = new Cookie.Builder().name("AVS").value(avs).domain(host).path("/").build();
+                client.cookieJar().saveFromResponse(actual, List.of(cookie));
             }
-
-            // 缓存用户名
-            if (userInfo.username() != null) {
-                super.cacheUsername(userInfo.username());
-            }
-            this.autoLoginRefreshAllowed = true;
-
-            return userInfo;
+            return new LoginResult(userInfo, host);
         } catch (ResponseException e) {
             logger.error("Failed to login with error message :{}", e.getMessage());
             throw e;
@@ -662,16 +890,72 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         }
     }
 
+    /**
+     * 撤销续登授权并向原会话发送注销请求。受控模式下先清理本地会话和凭据。
+     */
     @Override
     public void logout() {
+        OkHttpClient previous;
+        HttpUrl url;
+        long change;
+        boolean controlled;
+        synchronized (this) {
+            previous = httpClient;
+            url = newHttpUrlBuilder().addPathSegment(JmConstants.API_MEMBER_LOGOUT).build();
+            controlled = bindingRequired;
+            if (binding != null) binding.close();
+            change = ++authChange;
+            loginPending = true;
+            if (controlled) clearAllSession();
+        }
         try {
-            HttpUrl url = newHttpUrlBuilder()
-                    .addPathSegment(JmConstants.API_MEMBER_LOGOUT)
-                    .build();
-            executePostRequest(url, new FormBody.Builder().build());
+            sendApiRequest(previous, url, new FormBody.Builder().build(), JmConstants.APP_TOKEN_SECRET, null)
+                    .requireSuccess();
         } finally {
+            synchronized (this) {
+                if (!controlled && change == authChange) clearAllSession();
+            }
+        }
+    }
+
+    @Override
+    protected synchronized void clearActiveSession() {
+        ++authChange;
+        loginPending = false;
+        binding = null;
+        // 在途请求继续使用旧 CookieJar，迟到的 Set-Cookie 只能写入旧会话。
+        if (bindingRequired || clientClosed) replaceCookieManager(new CookieManager(null, CookiePolicy.ACCEPT_ALL));
+        super.clearActiveSession();
+    }
+
+    /**
+     * 替换客户端的 Cookie。默认模式保留当前登录凭据和续登资格；
+     * 受控模式在导入前清除原会话的登录凭据和续登绑定。
+     *
+     * @param cookies 按所属域名导入的 Cookie；传入空列表或 {@code null} 时清空 Cookie
+     */
+    @Override
+    public synchronized void setCookies(List<Cookie> cookies) {
+        if (bindingRequired) {
             clearAllSession();
         }
+        super.setCookies(cookies);
+    }
+
+    /**
+     * 撤销续登授权，清除内存中的登录凭据并释放客户端资源。调用方提供的 Cookie 容器保留其内容。
+     */
+    @Override
+    public void close() {
+        synchronized (this) {
+            if (!clientClosed) {
+                clientClosed = true;
+                clearActiveSession();
+                cachedUserName = null;
+                encryptedPassword = null;
+            }
+        }
+        super.close();
     }
 
     @Override
@@ -1593,73 +1877,82 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         }
     }
 
-    /**
-     * 执行 API GET 请求：生成时间戳 -> 密钥生成 token -> 加认证头 -> 请求 -> 解密响应
-     *
-     * @param url    请求地址
-     * @param secret 加密密钥
-     */
     private JmApiResponse executeGetRequest(HttpUrl url, String secret) {
-        String timestamp = String.valueOf(Instant.now().getEpochSecond());
-        String[] token = JmCryptoTool.generateToken(timestamp, secret, "");
-        Request request = addAppHeader(getGetRequestBuilder(resolveRequestUrl(url)), token[0], token[1]).build();
+        return executeApiRequest(url, null, secret);
+    }
+
+    private JmApiResponse executePostRequest(HttpUrl url, RequestBody body) {
+        return executeApiRequest(url, body, JmConstants.APP_TOKEN_SECRET);
+    }
+
+    private JmApiResponse executeApiRequest(HttpUrl url, RequestBody body, String secret) {
+        OkHttpClient client;
+        RecoveryRound round;
+        synchronized (this) {
+            client = httpClient;
+            round = binding != null && !binding.closed ? binding.round : null;
+            url = resolveRequestUrl(url);
+        }
+        JmApiResponse response = sendApiRequest(client, url, body, secret, null);
         try {
-            JmResponse response = executeRequest(request);
-            JmApiResponse jmApiResponse = new JmApiResponse(response, timestamp);
-            jmApiResponse.requireSuccess();
-            return jmApiResponse;
-        } catch (ResponseException e) {
-            // 登录状态失效
-            if (shouldRefreshLogin(e)) {
-                login(this.cachedUserName, decryptPasswordFromMemory());
-                Request retryRequest = addAppHeader(
-                        getGetRequestBuilder(resolveRequestUrl(url)), token[0], token[1]).build();
-                JmResponse response = executeRequest(retryRequest);
-                JmApiResponse jmApiResponse = new JmApiResponse(response, timestamp);
-                jmApiResponse.requireSuccess();
-                return jmApiResponse;
+            response.requireSuccess();
+            return response;
+        } catch (ResponseException expired) {
+            if (round == null || !response.isLoginRequired()) throw expired;
+            String host = response.<Response>getRawResponse().request().url().host();
+            if (!round.recover(host)) throw expired;
+            boolean pinHost;
+            synchronized (this) {
+                if (binding != round.owner || binding.closed) throw expired;
+                url = url.newBuilder().host(loginHost).build();
+                client = httpClient;
+                pinHost = bindingRequired;
             }
-            throw e;
+            JmApiResponse retry;
+            try {
+                retry = sendApiRequest(client, url, body, secret, pinHost ? round.owner : null);
+            } catch (RecoveryRevokedException revoked) {
+                throw expired;
+            }
+            retry.requireSuccess();
+            return retry;
         }
     }
 
-    /**
-     * 执行 API POST 请求，用默认的 APP_TOKEN_SECRET 和 APP_VERSION 签名。
-     *
-     * @param url         请求地址
-     * @param requestBody POST 请求体
-     */
-    private JmApiResponse executePostRequest(HttpUrl url, RequestBody requestBody) {
-        String timestamp = String.valueOf(Instant.now().getEpochSecond());
-        String[] token = JmCryptoTool.generateToken(timestamp, JmConstants.APP_TOKEN_SECRET, JmConstants.APP_VERSION);
-        Request request = addAppHeader(getPostRequestBuilder(resolveRequestUrl(url), requestBody), token[0], token[1]).build();
-        try {
-            JmResponse response = executeRequest(request);
-            JmApiResponse jmApiResponse = new JmApiResponse(response, timestamp);
-            jmApiResponse.requireSuccess();
-            return jmApiResponse;
-        } catch (ResponseException e) {
-            // 登录状态失效
-            if (shouldRefreshLogin(e)) {
-                login(this.cachedUserName, decryptPasswordFromMemory());
-                Request retryRequest = addAppHeader(
-                        getPostRequestBuilder(resolveRequestUrl(url), requestBody), token[0], token[1]).build();
-                JmResponse response = executeRequest(retryRequest);
-                JmApiResponse jmApiResponse = new JmApiResponse(response, timestamp);
-                jmApiResponse.requireSuccess();
-                return jmApiResponse;
-            }
-            throw e;
-        }
+    private static final class RecoveryRevokedException extends RuntimeException {
     }
 
-    private boolean shouldRefreshLogin(ResponseException exception) {
-        String message = exception.getMessage();
-        return autoLoginRefreshAllowed
-                && StringUtils.isNotBlank(this.cachedUserName)
-                && StringUtils.isNotBlank(decryptPasswordFromMemory())
-                && message != null
-                && message.contains("請先登入會員");
+    private JmApiResponse sendApiRequest(OkHttpClient client, HttpUrl url, RequestBody body, String secret,
+                                         Binding authorization) {
+        String timestamp = String.valueOf(Instant.now().getEpochSecond());
+        String[] token = JmCryptoTool.generateToken(timestamp, secret, body == null ? "" : JmConstants.APP_VERSION);
+        Request.Builder builder = body == null ? getGetRequestBuilder(url) : getPostRequestBuilder(url, body);
+        Request request = addAppHeader(builder, token[0], token[1]).build();
+        if (authorization != null) {
+            OkHttpClient.Builder guarded = client.newBuilder();
+            if (authorization.selectDomain == null) {
+                // 默认续登沿用客户端的同主机重定向设置，并要求传输协议一致。
+                guarded.followSslRedirects(false);
+            } else {
+                guarded.followRedirects(false);
+            }
+            client = guarded.addNetworkInterceptor(chain -> {
+                if (!authorization.isCurrent()) throw new RecoveryRevokedException();
+                if (!url.host().equals(chain.request().url().host())) {
+                    throw new IOException("Recovery request was routed to a different host");
+                }
+                return chain.proceed(chain.request());
+            }).build();
+        }
+        try (Response response = client.newCall(request).execute()) {
+            JmApiResponse result = new JmApiResponse(response, timestamp);
+            result.getContent();
+            return result;
+        } catch (IOException e) {
+            throw new NetworkException("Request failed due to I/O error", e);
+        } catch (UncheckedIOException e) {
+            throw new NetworkException("Failed to read API response", e.getCause());
+        }
     }
 
     private HttpUrl resolveRequestUrl(HttpUrl url) {

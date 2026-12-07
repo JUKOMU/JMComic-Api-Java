@@ -1,6 +1,7 @@
 package io.github.jukomu.jmcomic.core.net.provider;
 
 import io.github.jukomu.jmcomic.api.exception.JmClientInitializationException;
+import okhttp3.HttpUrl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -118,6 +119,27 @@ public final class JmDomainManager {
 
     public CopyOnWriteArrayList<String> getDomains() {
         return domains;
+    }
+
+    /**
+     * 按 OkHttp 的主机名规则匹配候选域名，包括大小写和国际化域名。
+     *
+     * @param domain 目标主机名
+     * @return 当前候选列表中匹配的原始域名
+     * @throws IllegalArgumentException 主机名无效或未列入候选域
+     */
+    public String requireCandidateDomain(String domain) {
+        String host = new HttpUrl.Builder().scheme("https").host(domain).build().host();
+        for (String candidate : domains) {
+            try {
+                if (new HttpUrl.Builder().scheme("https").host(candidate).build().host().equals(host)) {
+                    return candidate;
+                }
+            } catch (IllegalArgumentException e) {
+                logger.debug("Skipping malformed candidate domain", e);
+            }
+        }
+        throw new IllegalArgumentException("Domain is not in the current domain list: " + domain);
     }
 
     public boolean isInitialized() {

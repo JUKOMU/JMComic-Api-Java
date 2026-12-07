@@ -1,5 +1,6 @@
 package io.github.jukomu.jmcomic.core.net.model;
 
+import com.google.gson.JsonParseException;
 import io.github.jukomu.jmcomic.api.exception.JmComicException;
 import io.github.jukomu.jmcomic.api.exception.ResourceNotFoundException;
 import io.github.jukomu.jmcomic.api.exception.ResponseException;
@@ -7,6 +8,7 @@ import io.github.jukomu.jmcomic.core.constant.JmConstants;
 import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool;
 import okhttp3.Response;
 
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -46,6 +48,27 @@ public class JmApiResponse extends JmResponse {
         // 检查API返回的code字段
         Object code = getJson().get("code");
         return code instanceof Number && ((Number) code).intValue() == 200;
+    }
+
+    /**
+     * 判断服务端是否在业务错误消息中明确要求登录。
+     *
+     * @return 失败响应的消息字段含有会员登录提示时返回 true
+     */
+    public boolean isLoginRequired() {
+        Map<String, Object> fields;
+        try {
+            fields = getJson();
+        } catch (JsonParseException e) {
+            // 网关可能返回 HTML，交由调用方传播原 HTTP 错误。
+            return false;
+        }
+        if (fields == null || fields.get("code") instanceof Number code && code.intValue() == 200) return false;
+        return isLoginMessage(fields.get("msg")) || isLoginMessage(fields.get("errorMsg"));
+    }
+
+    private static boolean isLoginMessage(Object value) {
+        return value instanceof String message && message.contains("請先登入會員");
     }
 
     @Override
