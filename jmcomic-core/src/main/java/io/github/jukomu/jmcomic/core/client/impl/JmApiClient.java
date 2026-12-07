@@ -499,10 +499,27 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         }
     }
 
-    private LoginCookies loginCookies(HttpUrl url) {
+    private OkHttpClient.Builder httpsSessionClient() {
+        return httpClient.newBuilder().followSslRedirects(false)
+                .connectionSpecs(httpClient.connectionSpecs().stream().filter(ConnectionSpec::isTls).toList());
+    }
+
+    private LoginCookies loginCookies(HttpUrl url, Binding authorization) {
         if (bindingRequired) return new LoginCookies(new CookieManager(null, CookiePolicy.ACCEPT_ALL));
+        return sessionCookies(url, authorization);
+    }
+
+    private LoginCookies sessionCookies(HttpUrl url, Binding authorization) {
         CookieJar jar = httpClient.cookieJar();
-        return jar instanceof JavaNetCookieJar ? new LoginCookies(copyCookies(url)) : new LoginCookies(jar);
+        if (jar instanceof JavaNetCookieJar) return new LoginCookies(copyCookies(url));
+        if (authorization == null) return new LoginCookies(jar::loadForRequest);
+        // 自定义容器按每一跳的地址读取。授权检查和读取共用换号时的锁。
+        return new LoginCookies(target -> {
+            synchronized (this) {
+                if (binding != authorization || authorization.closed) throw new RecoveryRevokedException();
+                return List.copyOf(jar.loadForRequest(target));
+            }
+        });
     }
 
     private void commitLogin(LoginCookies cookies, LoginResult result) {
@@ -538,8 +555,8 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
             username = cachedUserName;
             password = decryptPasswordFromMemory();
             if (StringUtils.isBlank(password)) return false;
-            cookies = loginCookies(url);
-            client = httpClient.newBuilder().cookieJar(cookies).build();
+            cookies = loginCookies(url, owner);
+            client = httpsSessionClient().cookieJar(cookies).build();
         }
 
         LoginResult result;
@@ -560,11 +577,12 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     /**
-     * 登录并在服务端响应解析成功后提交新会话。发起登录时即撤销旧的续登绑定。
+     * 通过 HTTPS 登录并在服务端响应解析成功后提交新会话。发起登录时即撤销旧的续登绑定。
      *
      * @param username 登录用户名
      * @param password 登录密码
      * @return 服务端返回的用户信息
+     * @throws ResponseException     登录响应失败或最终地址未使用 HTTPS
      * @throws IllegalStateException 客户端已关闭，或本次登录已被后续会话操作取代
      */
     @Override
@@ -576,8 +594,8 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         synchronized (this) {
             if (clientClosed) throw new IllegalStateException("Client is closed");
             url = newHttpUrlBuilder().addPathSegment(JmConstants.API_LOGIN).build();
-            cookies = loginCookies(url);
-            client = httpClient.newBuilder().cookieJar(cookies).build();
+            cookies = loginCookies(url, null);
+            client = httpsSessionClient().cookieJar(cookies).build();
             if (binding != null) binding.close();
             change = ++authChange;
             loginPending = true;
@@ -615,6 +633,8 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
         try {
             JmApiResponse jmApiResponse = sendApiRequest(client, url, formBody, JmConstants.APP_TOKEN_SECRET, authorization);
+            HttpUrl actual = jmApiResponse.<Response>getRawResponse().request().url();
+            if (!actual.isHttps()) throw new ResponseException("Login response requires HTTPS");
             jmApiResponse.requireSuccess();
             String decodedData = jmApiResponse.getDecodedData();
             JsonObject jsonObject = JsonParser.parseString(decodedData).getAsJsonObject();
@@ -656,7 +676,6 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                     albumFavoritesMax
             );
 
-            HttpUrl actual = jmApiResponse.<Response>getRawResponse().request().url();
             String host = actual.host();
             String avs = jsonObject.has("s") && !jsonObject.get("s").isJsonNull() ? jsonObject.get("s").getAsString() : null;
             if (StringUtils.isNotBlank(avs)) {
@@ -896,7 +915,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     /**
-     * 先清理本地会话、凭据和续登授权，再使用原会话的 Cookie 发送注销请求。
+     * 先清理本地会话、凭据和续登授权，再通过 HTTPS 使用原会话的 Cookie 发送注销请求。
      */
     @Override
     public void logout() {
@@ -908,10 +927,11 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 url = loginUrl.resolve("/" + JmConstants.API_MEMBER_LOGOUT);
             }
             try {
-                previous = httpClient;
+                OkHttpClient.Builder builder = httpsSessionClient();
                 if (!bindingRequired) {
-                    previous = httpClient.newBuilder().cookieJar(new JavaNetCookieJar(copyCookies(url))).build();
+                    builder.cookieJar(new JavaNetCookieJar(copyCookies(url)));
                 }
+                previous = builder.build();
             } finally {
                 clearAllSession();
             }
@@ -1914,7 +1934,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 if (binding != round.owner || binding.closed) throw expired;
                 url = url.newBuilder().scheme(loginUrl.scheme()).host(loginUrl.host()).port(loginUrl.port()).build();
                 destination = httpClient.cookieJar();
-                cookies = new LoginCookies(copyCookies(url));
+                cookies = sessionCookies(url, round.owner);
                 client = httpClient.newBuilder().cookieJar(cookies).build();
             }
             JmApiResponse retry;

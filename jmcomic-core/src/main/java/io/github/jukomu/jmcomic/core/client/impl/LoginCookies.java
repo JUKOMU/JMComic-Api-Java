@@ -9,6 +9,7 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * 暂存一次登录或重放收到的 Cookie，确认会话仍有效后才提交。
@@ -18,18 +19,18 @@ final class LoginCookies implements CookieJar {
     }
 
     private final CookieJar local;
-    private final CookieJar initial;
+    private final Function<HttpUrl, List<Cookie>> loadInitial;
     private final List<Update> updates = new ArrayList<>();
 
     LoginCookies(CookieManager snapshot) {
         this.local = new JavaNetCookieJar(snapshot);
-        this.initial = null;
+        this.loadInitial = null;
     }
 
     // 调用方自定义的 CookieJar 只能按实际请求地址读取。
-    LoginCookies(CookieJar initial) {
+    LoginCookies(Function<HttpUrl, List<Cookie>> loadInitial) {
         this.local = null;
-        this.initial = initial;
+        this.loadInitial = loadInitial;
     }
 
     /**
@@ -41,7 +42,7 @@ final class LoginCookies implements CookieJar {
     @Override
     public List<Cookie> loadForRequest(HttpUrl url) {
         if (local != null) return local.loadForRequest(url);
-        List<Cookie> original = initial.loadForRequest(url);
+        List<Cookie> original = loadInitial.apply(url);
         if (updates.isEmpty()) return original;
         CookieJar view = new JavaNetCookieJar(new CookieManager(null, CookiePolicy.ACCEPT_ALL));
         view.saveFromResponse(url, original);
