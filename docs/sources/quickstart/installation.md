@@ -15,7 +15,7 @@
 <dependency>
     <groupId>io.github.jukomu</groupId>
     <artifactId>jmcomic-core</artifactId>
-    <version>v1.1.13</version>
+    <version>v1.1.14</version>
 </dependency>
 ```
 
@@ -27,7 +27,7 @@
 <dependency>
     <groupId>io.github.jukomu</groupId>
     <artifactId>jmcomic-api</artifactId>
-    <version>v1.1.13</version>
+    <version>v1.1.14</version>
 </dependency>
 ```
 
@@ -39,7 +39,7 @@
 <dependency>
     <groupId>io.github.jukomu</groupId>
     <artifactId>jmcomic-android-support</artifactId>
-    <version>v1.1.13</version>
+    <version>v1.1.14</version>
 </dependency>
 ```
 
