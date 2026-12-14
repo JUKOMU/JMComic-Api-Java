@@ -403,12 +403,14 @@ client.editUserProfile(user.getUid(), Map.of("nickname", "new_nick"));
 
 // Daily check-in
 JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
-client.doDailyCheckin(user.getUid(), status.dailyId());
+JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
 
 // Check-in history
 List options = client.getDailyCheckInOptions(user.getUid());
 List records = client.filterDailyCheckInList("2025");
 ```
+
+`result.msg()` preserves the original check-in receipt. `coin()` and `exp()` return the coins and experience awarded, or `null` if the receipt omits the amounts. Records and progress may take time to update. Avoid resubmitting a successful check-in based on an immediate status query.
 
 ### Novel Subsystem
 

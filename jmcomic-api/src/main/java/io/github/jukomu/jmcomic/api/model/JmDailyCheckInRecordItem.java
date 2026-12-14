@@ -7,11 +7,11 @@ package io.github.jukomu.jmcomic.api.model;
  * @Date: 2026/4/28
  */
 public record JmDailyCheckInRecordItem(
-        /* 日期（如 "01"） */
+        /* 两位日号（如 "01"） */
         String date,
-        /* 是否已签到（可 null，表示未来日期） */
+        /* 当天尚未签到或未来日期都可能为 null */
         Boolean signed,
-        /* 是否为奖励日 */
+        /* 服务端独立返回的奖励日标记 */
         boolean bonus
 ) {
 
@@ -27,7 +27,7 @@ public record JmDailyCheckInRecordItem(
     /**
      * 获取签到状态
      *
-     * @return true 已签到，false/null 未签到
+     * @return true 已签到，false 未签到，null 可能是当天尚未签到或未来日期
      */
     public Boolean getSigned() {
         return signed;

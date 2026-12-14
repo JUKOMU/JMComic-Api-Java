@@ -819,7 +819,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     @Override
-    public void doDailyCheckin(String userId, String dailyId) {
+    public JmDailyCheckInResult doDailyCheckin(String userId, int dailyId) {
         throw new UnsupportedOperationException("Do daily checkin via HTML client is not currently supported. Use JmApiClient instead.");
     }
 

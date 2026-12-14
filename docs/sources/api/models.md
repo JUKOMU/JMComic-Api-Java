@@ -46,8 +46,9 @@
 |----|------|
 | `JmUserInfo` | 用户信息（登录返回） |
 | `JmUserProfile` | 用户个人资料 |
-| `JmDailyCheckInStatus` | 签到状态 |
-| `JmDailyCheckInRecordItem` | 签到历史条目 |
+| `JmDailyCheckInStatus` | 当前签到活动、进度、分组记录及补签信息 |
+| `JmDailyCheckInRecordItem` | 活动内单日的日号、签到状态和奖励日标记 |
+| `JmDailyCheckInResult` | 签到成功回执，包含原始消息及可空的金币和经验值 |
 
 ## 小说
 

@@ -408,12 +408,14 @@ client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
 
 // 每日签到
 JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
-client.doDailyCheckin(user.getUid(), status.dailyId());
+JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
 
 // 签到历史筛选
 List options = client.getDailyCheckInOptions(user.getUid());
 List records = client.filterDailyCheckInList("2025");
 ```
+
+签到成功后，`result.msg()` 保留原始回执，`coin()` 和 `exp()` 分别返回本次获得的金币和经验，未提供时为 `null`。签到记录和进度可能延迟更新，请勿因立即查询仍显示未签而重复提交。
 
 ### 小说子系统
 

@@ -21,15 +21,30 @@ public record JmDailyCheckInStatus(
         String sevenDaysExp,
         /* 活动名称 */
         String eventName,
-        /* PC背景图URL */
+        /* PC 背景图地址，可能是相对路径 */
         String backgroundPc,
-        /* 手机背景图URL */
+        /* 手机背景图地址，可能是相对路径 */
         String backgroundPhone,
-        /* 当前进度（如 "0%"） */
+        /* 服务端返回的进度原文（如 "14.3%"），统计周期未确认 */
         String currentProgress,
-        /* 签到记录（周 × 天） */
-        List<List<JmDailyCheckInRecordItem>> record
+        /* 按服务端原始分组排列的每日签到记录 */
+        List<List<JmDailyCheckInRecordItem>> record,
+        /* 已用补签次数，未提供时为 null */
+        Integer makeupUsed,
+        /* 补签次数上限，未提供时为 null */
+        Integer makeupLimit,
+        /* 当前是否可补签，未提供时为 null */
+        Boolean makeupAvailable
 ) {
+
+    /** 兼容未提供补签信息的旧构造方式。 */
+    public JmDailyCheckInStatus(int dailyId, String threeDaysCoin, String threeDaysExp,
+                                String sevenDaysCoin, String sevenDaysExp, String eventName,
+                                String backgroundPc, String backgroundPhone, String currentProgress,
+                                List<List<JmDailyCheckInRecordItem>> record) {
+        this(dailyId, threeDaysCoin, threeDaysExp, sevenDaysCoin, sevenDaysExp, eventName,
+                backgroundPc, backgroundPhone, currentProgress, record, null, null, null);
+    }
 
     /**
      * 获取签到活动ID
@@ -86,18 +101,18 @@ public record JmDailyCheckInStatus(
     }
 
     /**
-     * 获取PC背景图URL
+     * 获取 PC 背景图地址
      *
-     * @return PC背景图URL
+     * @return 服务端原始地址，可能是相对路径
      */
     public String getBackgroundPc() {
         return backgroundPc;
     }
 
     /**
-     * 获取手机背景图URL
+     * 获取手机背景图地址
      *
-     * @return 手机背景图URL
+     * @return 服务端原始地址，可能是相对路径
      */
     public String getBackgroundPhone() {
         return backgroundPhone;
@@ -106,18 +121,33 @@ public record JmDailyCheckInStatus(
     /**
      * 获取当前进度
      *
-     * @return 当前进度
+     * @return 服务端进度原文，不能据此推断月签到率
      */
     public String getCurrentProgress() {
         return currentProgress;
     }
 
     /**
-     * 获取签到记录（周 × 天）
+     * 获取签到记录。服务端可从 01 日起每七天分组，最后一组可能不足七天。
      *
      * @return 签到记录二维列表
      */
     public List<List<JmDailyCheckInRecordItem>> getRecord() {
         return record;
+    }
+
+    /** @return 已用补签次数，未提供时为 null */
+    public Integer getMakeupUsed() {
+        return makeupUsed;
+    }
+
+    /** @return 补签次数上限，未提供时为 null */
+    public Integer getMakeupLimit() {
+        return makeupLimit;
+    }
+
+    /** @return 当前是否可补签，未提供时为 null */
+    public Boolean getMakeupAvailable() {
+        return makeupAvailable;
     }
 }

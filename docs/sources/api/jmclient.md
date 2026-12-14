@@ -93,7 +93,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | 方法 | 返回类型 | 说明 |
 |------|----------|------|
 | `getDailyCheckInStatus(String)` | `JmDailyCheckInStatus` | 签到状态 |
-| `doDailyCheckin(String, String)` | `void` | 执行签到 |
+| `doDailyCheckin(String, int)` | `JmDailyCheckInResult` | 使用活动 ID 签到，返回原始消息和奖励 |
 | `getDailyCheckInOptions(String)` | `List` | 签到选项 |
 | `filterDailyCheckInList(String)` | `List` | 签到历史 |
 

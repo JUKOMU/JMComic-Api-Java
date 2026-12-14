@@ -1736,33 +1736,18 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     @Override
-    public void doDailyCheckin(String userId, String dailyId) {
+    public JmDailyCheckInResult doDailyCheckin(String userId, int dailyId) {
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_DAILY_CHECK)
                 .build();
 
         FormBody formBody = new FormBody.Builder()
                 .add("user_id", userId)
-                .add("daily_id", dailyId)
+                .add("daily_id", String.valueOf(dailyId))
                 .build();
 
-        try {
-            // 第一级校验：外层 code == 200（executePostRequest → requireSuccess() 内完成）
-            JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-
-            // 解密后的 data = { msg: "签到成功" } 或 { msg: "已签到过" }
-            JsonObject jsonObject = JsonParser.parseString(jmApiResponse.getDecodedData()).getAsJsonObject();
-
-            String msg = jsonObject.has("msg") && !jsonObject.get("msg").isJsonNull()
-                    ? jsonObject.get("msg").getAsString() : "";
-
-            // 第二级校验：APK 端通过 msg 内容判定（"已签到过" = 重复签到/失败）
-            if (msg.contains("已签到过")) {
-                throw new ResponseException("签到失败: " + msg);
-            }
-        } catch (JsonSyntaxException | JsonIOException e) {
-            throw new ParseResponseException("Failed to parse daily checkin response", e);
-        }
+        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
+        return ApiParser.parseDailyCheckInResult(jmApiResponse.getDecodedData());
     }
 
     @Override

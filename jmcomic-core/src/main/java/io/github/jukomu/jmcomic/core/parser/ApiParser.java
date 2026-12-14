@@ -3,6 +3,7 @@ package io.github.jukomu.jmcomic.core.parser;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException;
 import io.github.jukomu.jmcomic.api.exception.ResponseException;
@@ -26,6 +27,7 @@ import java.util.regex.Pattern;
 public final class ApiParser {
 
     private static final Random RANDOM = new Random();
+    private static final Pattern DAILY_REWARD = Pattern.compile("Jcoin:\\s*(\\d+)\\s+EXP:\\s*(\\d+)");
 
     private ApiParser() {
     }
@@ -2132,75 +2134,121 @@ public final class ApiParser {
     }
 
     /**
-     * 解析每日签到状态的API JSON响应。
-     * <p>
-     * 响应格式：
-     * <pre>
-     * {
-     *   "daily_id": 67,
-     *   "three_days_coin": "150",
-     *   "three_days_exp": "150",
-     *   "seven_days_coin": "350",
-     *   "seven_days_exp": "350",
-     *   "event_name": "可以色色",
-     *   "background_pc": "/media/logo/pc/2PC.jpg",
-     *   "background_phone": "/media/logo/phone/2PH.jpg",
-     *   "currentProgress": "0%",
-     *   "record": [
-     *     [{"date": "01", "signed": false, "bonus": false}, ...],
-     *     ...
-     *   ]
-     * }
-     * </pre>
+     * 解析每日签到状态，保留服务端的记录分组、日号和进度原文。
      *
-     * @param json 原始JSON字符串
-     * @return JmDailyCheckInStatus 对象
+     * @param json 解码后的签到状态 JSON
+     * @return 当前活动及签到记录
      */
     public static JmDailyCheckInStatus parseDailyStatus(String json) {
-        try {
-            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
-
-            int dailyId = root.has("daily_id") && !root.get("daily_id").isJsonNull()
-                    ? root.get("daily_id").getAsInt() : 0;
-
-            String threeDaysCoin = optString(root, "three_days_coin", "0");
-            String threeDaysExp = optString(root, "three_days_exp", "0");
-            String sevenDaysCoin = optString(root, "seven_days_coin", "0");
-            String sevenDaysExp = optString(root, "seven_days_exp", "0");
-            String eventName = optString(root, "event_name", "");
-            String backgroundPc = optString(root, "background_pc", "");
-            String backgroundPhone = optString(root, "background_phone", "");
-            String currentProgress = optString(root, "currentProgress", "");
-
-            List<List<JmDailyCheckInRecordItem>> record = new ArrayList<>();
-            if (root.has("record") && root.get("record").isJsonArray()) {
-                JsonArray weeksArray = root.getAsJsonArray("record");
-                for (JsonElement weekElem : weeksArray) {
-                    List<JmDailyCheckInRecordItem> week = new ArrayList<>();
-                    if (weekElem.isJsonArray()) {
-                        JsonArray daysArray = weekElem.getAsJsonArray();
-                        for (JsonElement dayElem : daysArray) {
-                            JsonObject dayObj = dayElem.getAsJsonObject();
-                            String date = optString(dayObj, "date", "");
-                            Boolean signed = dayObj.has("signed") && !dayObj.get("signed").isJsonNull()
-                                    ? dayObj.get("signed").getAsBoolean() : null;
-                            boolean bonus = dayObj.has("bonus") && !dayObj.get("bonus").isJsonNull()
-                                    && dayObj.get("bonus").getAsBoolean();
-                            week.add(new JmDailyCheckInRecordItem(date, signed, bonus));
-                        }
-                    }
-                    record.add(week);
-                }
-            }
-
-            return new JmDailyCheckInStatus(dailyId, threeDaysCoin, threeDaysExp,
-                    sevenDaysCoin, sevenDaysExp, eventName,
-                    backgroundPc, backgroundPhone, currentProgress, record);
-        } catch (ParseResponseException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new ParseResponseException("Failed to parse daily status API JSON", e);
+        JsonObject root = parseDailyResponse(json);
+        Integer dailyId = parseDailyInteger(optString(root, "daily_id", null), "daily_id");
+        if (dailyId == null) {
+            throw new ParseResponseException("签到状态缺少 daily_id");
         }
+
+        return new JmDailyCheckInStatus(dailyId,
+                optString(root, "three_days_coin", "0"), optString(root, "three_days_exp", "0"),
+                optString(root, "seven_days_coin", "0"), optString(root, "seven_days_exp", "0"),
+                optString(root, "event_name", ""), optString(root, "background_pc", ""),
+                optString(root, "background_phone", ""), optString(root, "currentProgress", ""),
+                parseDailyRecords(root.get("record")),
+                parseDailyInteger(optString(root, "makeup_used", null), "makeup_used"),
+                parseDailyInteger(optString(root, "makeup_limit", null), "makeup_limit"),
+                dailyBoolean(root, "makeup_available"));
+    }
+
+    private static List<List<JmDailyCheckInRecordItem>> parseDailyRecords(JsonElement records) {
+        List<List<JmDailyCheckInRecordItem>> groups = new ArrayList<>();
+        if (records == null || records.isJsonNull()) {
+            return groups;
+        }
+        try {
+            for (JsonElement group : records.getAsJsonArray()) {
+                List<JmDailyCheckInRecordItem> days = new ArrayList<>();
+                for (JsonElement item : group.getAsJsonArray()) {
+                    JsonObject day = item.getAsJsonObject();
+                    days.add(new JmDailyCheckInRecordItem(requiredDailyString(day, "date"),
+                            dailyBoolean(day, "signed"),
+                            Boolean.TRUE.equals(dailyBoolean(day, "bonus"))));
+                }
+                groups.add(days);
+            }
+        } catch (IllegalStateException e) {
+            throw new ParseResponseException("签到记录结构异常", e);
+        }
+        return groups;
+    }
+
+    /**
+     * 解析每日签到回执。仅在消息明确表示成功时返回结果。
+     *
+     * @param json 解码后的签到回执 JSON
+     * @return 原始消息及本次奖励
+     */
+    public static JmDailyCheckInResult parseDailyCheckInResult(String json) {
+        String msg = requiredDailyString(parseDailyResponse(json), "msg");
+        String text = msg.trim();
+        if (text.contains("已签到过")) {
+            throw new ResponseException("签到失败: " + msg);
+        }
+        if ("签到成功".equals(text)) {
+            return new JmDailyCheckInResult(msg, null, null);
+        }
+        Matcher reward = DAILY_REWARD.matcher(text);
+        if (!reward.matches()) {
+            throw new ResponseException("无法确认签到成功: " + msg);
+        }
+        return new JmDailyCheckInResult(msg, parseDailyInteger(reward.group(1), "Jcoin"),
+                parseDailyInteger(reward.group(2), "EXP"));
+    }
+
+    // 外层 code 为 200 时，解码后的 data 仍可能只包含业务错误。
+    private static JsonObject parseDailyResponse(String json) {
+        if (StringUtils.isBlank(json)) {
+            throw new ParseResponseException("签到响应为空");
+        }
+        JsonObject root;
+        try {
+            root = JsonParser.parseString(json).getAsJsonObject();
+        } catch (JsonParseException | IllegalStateException e) {
+            throw new ParseResponseException("签到响应格式异常", e);
+        }
+        String error = optString(root, "error", null);
+        if (StringUtils.isNotBlank(error)) {
+            throw new ResponseException(error);
+        }
+        return root;
+    }
+
+    private static String requiredDailyString(JsonObject obj, String field) {
+        JsonElement value = obj.get(field);
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
+                || StringUtils.isBlank(value.getAsString())) {
+            throw new ParseResponseException("签到响应缺少有效的 " + field);
+        }
+        return value.getAsString();
+    }
+
+    private static Integer parseDailyInteger(String value, String field) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value);
+        } catch (NumberFormatException e) {
+            throw new ParseResponseException("签到响应中的 " + field + " 不是有效整数", e);
+        }
+    }
+
+    private static Boolean dailyBoolean(JsonObject obj, String field) {
+        JsonElement value = obj.get(field);
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
+            throw new ParseResponseException("签到响应中的 " + field + " 不是布尔值");
+        }
+        return value.getAsBoolean();
     }
 
     /**

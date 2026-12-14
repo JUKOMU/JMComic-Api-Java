@@ -447,23 +447,25 @@ public interface JmClient {
     Map setAdFree(Map<String, String> body);
 
     /**
-     * 获取当日签到状态
+     * 获取当前签到活动及记录。签到成功后，服务端的记录和进度可能延迟更新。
      *
      * @param userId 用户ID
      * @return 签到状态
+     * @throws ResponseException      服务端返回业务错误
+     * @throws ParseResponseException 响应结构异常或缺少活动 ID
      */
     JmDailyCheckInStatus getDailyCheckInStatus(String userId);
 
     /**
-     * 执行每日签到。
-     * 签到成功后可通过 {@link #getDailyCheckInStatus(String)} 获取最新签到状态。
+     * 执行每日签到，直接返回本次签到回执，不等待签到状态更新。
      *
      * @param userId  用户ID（当前登录用户的 uid）
-     * @param dailyId 签到事件ID（从 {@link #getDailyCheckInStatus(String)} 返回值的 dailyId 字段获取）
-     * @throws ResponseException      若已签到过（每日仅可签到一次）
-     * @throws ParseResponseException 若响应解析失败
+     * @param dailyId 签到活动 ID，取自 {@link JmDailyCheckInStatus#dailyId()}
+     * @return 签到回执，未提供奖励数值时金币和经验为 null
+     * @throws ResponseException      重复签到、服务端返回业务错误或无法确认签到成功
+     * @throws ParseResponseException 回执缺少有效消息或格式异常
      */
-    void doDailyCheckin(String userId, String dailyId);
+    JmDailyCheckInResult doDailyCheckin(String userId, int dailyId);
 
     /**
      * 获取签到选项列表
