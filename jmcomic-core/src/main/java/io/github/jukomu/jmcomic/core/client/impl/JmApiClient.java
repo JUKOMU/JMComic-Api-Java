@@ -2108,18 +2108,23 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     private JmApiResponse executeApiRequest(HttpUrl url, RequestBody body, String secret) {
         RecoveryRound round;
         OkHttpClient client;
+        LoginCookies cookies;
         long change;
         synchronized (this) {
             round = binding != null && !binding.closed ? binding.round : null;
             url = resolveRequestUrl(url);
             change = authChange;
-            client = sessionClient(url, sessionCookies(url, null, false), null);
+            cookies = sessionCookies(url, null, false);
+            client = sessionClient(url, cookies, null);
         }
         JmApiResponse response;
         try {
             response = sendApiRequest(client, url, body, secret);
         } catch (RecoveryRevokedException revoked) {
-            throw new ResponseException("Session changed before request could be sent");
+            ResponseException changed = new ResponseException("Session changed before request could be sent");
+            // 首次发送只检查登录版本。若原绑定仍有效，版本变化只能来自该绑定的成功续登。
+            if (round == null || cookies.wasSent()) throw changed;
+            return sendAfterRecovery(url, body, secret, round.owner, changed);
         }
         ResponseException expired;
         try {
@@ -2132,17 +2137,28 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         }
         String host = response.<Response>getRawResponse().request().url().host();
         if (round == null || !round.recover(host)) throw expired;
+        return sendAfterRecovery(url, body, secret, round.owner, expired);
+    }
+
+    /**
+     * 按原绑定续登后的地址和凭据发送一次，供首次出站前遇到续登及收到登录失效响应的请求共用。
+     * 授权被撤销或版本再次变化时保留原错误，不再重建请求。
+     */
+    private JmApiResponse sendAfterRecovery(HttpUrl url, RequestBody body, String secret, Binding owner,
+                                            ResponseException originalFailure) {
+        OkHttpClient client;
+        long change;
         synchronized (this) {
-            if (!round.owner.isCurrent()) throw expired;
+            if (!owner.isCurrent()) throw originalFailure;
             url = url.newBuilder().scheme(loginUrl.scheme()).host(loginUrl.host()).port(loginUrl.port()).build();
             change = authChange;
-            client = sessionClient(url, sessionCookies(url, round.owner, false), round.owner);
+            client = sessionClient(url, sessionCookies(url, owner, false), owner);
         }
         JmApiResponse retry;
         try {
             retry = sendApiRequest(client, url, body, secret);
         } catch (RecoveryRevokedException revoked) {
-            throw expired;
+            throw originalFailure;
         }
         try {
             retry.requireSuccess();
@@ -2150,7 +2166,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
             if (retry.isLoginRequired()) throw loginRequired(retry, change);
             throw failure;
         }
-        commitResponseCookies(client, change, round.owner);
+        commitResponseCookies(client, change, owner);
         return retry;
     }
 
@@ -2244,6 +2260,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                             && request.header("Authorization") == null && matchesAvs(request, avs)) {
                         request = request.newBuilder().header("Authorization", "Bearer " + bearer).build();
                     }
+                    cookies.markSent();
                     Response response = chain.proceed(request);
                     String location = response.header("Location");
                     if (strict && follow && response.isRedirect() && location != null) {

@@ -20,6 +20,7 @@ final class LoginCookies implements CookieJar {
     }
 
     private HttpUrl origin;
+    private boolean sent;
     private final Supplier<CookieManager> snapshot;
     private CookieJar local;
     private final Function<HttpUrl, List<Cookie>> loadInitial;
@@ -46,6 +47,20 @@ final class LoginCookies implements CookieJar {
         origin = url;
         updates.clear();
         if (snapshot != null) local = new JavaNetCookieJar(snapshot.get());
+    }
+
+    /**
+     * 记录请求已交给网络层发送。跳转和线路重试不能重置此标记，以免重复提交。
+     */
+    void markSent() {
+        sent = true;
+    }
+
+    /**
+     * 判断本次调用是否已有任意一次请求可能到达服务端。
+     */
+    boolean wasSent() {
+        return sent;
     }
 
     /**
