@@ -526,6 +526,48 @@ public final class ApiParser {
     }
 
     /**
+     * 解析移动端连载列表，按服务端返回的总条数计算总页数。
+     * 空数组和明确的无资料提示表示空页，其他业务错误和异常结构均视为解析失败。
+     *
+     * @param jsonStr 连载列表的 JSON 数据
+     * @param currentPage 从 1 开始的请求页码
+     * @return 保留请求页码的连载列表
+     * @throws ParseResponseException 接口返回其他错误或列表数据格式异常
+     */
+    public static JmSearchPage parseSerializationPage(String jsonStr, int currentPage) {
+        try {
+            JsonElement root = JsonParser.parseString(jsonStr);
+            if (root.isJsonArray() && root.getAsJsonArray().isEmpty()) {
+                return new JmSearchPage(currentPage, 0, 0, Collections.emptyList());
+            }
+            JsonObject data = root.getAsJsonObject();
+            JsonElement error = data.get("error");
+            if (error != null && !error.isJsonNull()) {
+                String message = error.getAsJsonPrimitive().getAsString();
+                if ("沒有資料".equals(message) || "没有资料".equals(message)) {
+                    return new JmSearchPage(currentPage, 0, 0, Collections.emptyList());
+                }
+                throw new ParseResponseException("API returned error: " + message);
+            }
+
+            JsonElement list = data.get("list");
+            JsonElement total = data.get("total");
+            if (list == null || !list.isJsonArray() || total == null || !total.isJsonPrimitive()) {
+                throw new ParseResponseException("Invalid serialization list or total");
+            }
+            int totalItems = Integer.parseInt(total.getAsString());
+            if (totalItems < 0) {
+                throw new ParseResponseException("Invalid serialization total: " + totalItems);
+            }
+            int totalPages = (int) Math.ceil((double) totalItems / JmConstants.PAGE_SIZE_SERIALIZATION);
+            return new JmSearchPage(currentPage, totalItems, totalPages, parseAlbumMetaList(list.getAsJsonArray()));
+        } catch (JsonParseException | IllegalStateException | NumberFormatException
+                 | ClassCastException | UnsupportedOperationException e) {
+            throw new ParseResponseException("Failed to parse serialization API JSON", e);
+        }
+    }
+
+    /**
      * 解析最新上架的API JSON响应。
      * 这些 API 返回的是裸 JSON 数组 [{...}, {...}]，而非包装对象。
      *

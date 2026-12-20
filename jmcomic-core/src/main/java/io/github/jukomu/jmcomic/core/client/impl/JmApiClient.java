@@ -431,6 +431,12 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
     @Override
     public JmSearchPage getCategories(SearchQuery query) {
+        // 移动端将主、副分类合并到 c 参数，全部分类不附加副分类。
+        String category = query.getCategory().getValue();
+        if (query.getCategory() != Category.ALL && query.getSubCategory() != null) {
+            category += "_" + query.getSubCategory().getValue();
+        }
+
         // 分类筛选的排序参数格式是 "排序_时间"
         String orderParam = query.getOrderBy().getValue();
         if (query.getTimeOption() != TimeOption.ALL) {
@@ -442,7 +448,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .addPathSegment(JmConstants.API_FILTER)
                 .addQueryParameter("page", String.valueOf(query.getPage()))
                 .addQueryParameter("order", "")
-                .addQueryParameter("c", query.getCategory().getValue())
+                .addQueryParameter("c", category)
                 .addQueryParameter("o", orderParam)
                 .build();
 
@@ -926,11 +932,18 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         }
     }
 
+    /**
+     * @throws IllegalArgumentException 页码小于 1
+     */
     @Override
     public JmSearchPage getLatest(int page) {
+        if (page < 1) {
+            throw new IllegalArgumentException("Page number must be greater than or equal to 1");
+        }
+        // 最新上架的请求页码从 0 开始，返回给调用方的页码仍从 1 开始。
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_LATEST)
-                .addQueryParameter("page", String.valueOf(page))
+                .addQueryParameter("page", String.valueOf(page - 1))
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
@@ -1204,15 +1217,29 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         }
     }
 
+    /**
+     * 获取全部类型的已完结连载列表，无资料时返回保留请求页码的空页。
+     *
+     * @throws IllegalArgumentException 页码小于 1
+     */
     @Override
     public JmSearchPage getSerialization(int page) {
+        if (page < 1) {
+            throw new IllegalArgumentException("Page number must be greater than or equal to 1");
+        }
+        // 连载列表默认查询已完结的全部类型，请求页码从 1 开始。
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_COMIC_SER_MORE_LIST)
+                .addQueryParameter("date", "0")
+                .addQueryParameter("type", "all")
                 .addQueryParameter("page", String.valueOf(page))
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
-        return ApiParser.parseSearchPage(jmApiResponse.getDecodedData(), page);
+        // 外层 data 为空数组时，通用解码会替换其内容，连载列表需保留空页语义。
+        Object rawData = jmApiResponse.getJson().get("data");
+        String data = rawData instanceof List<?> list && list.isEmpty() ? "[]" : jmApiResponse.getDecodedData();
+        return ApiParser.parseSerializationPage(data, page);
     }
 
     @Override
