@@ -18,9 +18,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.CookieManager;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.*;
+import java.util.stream.Collectors;
 
 /**
  * @author JUKOMU
@@ -42,13 +47,12 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     protected void initialize() {
-//        updateDomains();
+        // HTML 客户端在完成域名探活后即可使用，无需加载 API 设置。
     }
 
     @Override
     protected void updateDomains() {
         logger.info("开始获取最新域名列表");
-        String oldDomains = domainManager.getDomains().toString();
 
         /*
          * HTML 客户端没有专用域名服务器，需要从其他地方捞域名。
@@ -58,29 +62,32 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
             logger.info("尝试从 JmPub 页面获取域名...");
             List<String> newDomains = getHtmlDomainAll();
             if (!newDomains.isEmpty()) {
-                domainManager.updateDomains(newDomains);
-                logger.info("获取最新域名列表成功 (JmPub): {} -> {}", oldDomains, newDomains);
+                domainManager.mergeDomains(newDomains);
+                logger.info("已合并 JmPub 域名，候选共 {} 条", domainManager.getDomains().size());
                 return;
             }
             logger.warn("从 JmPub 获取的域名列表为空。");
-        } catch (Exception e) {
+        } catch (JmComicException | UncheckedIOException e) {
             logger.warn("从 JmPub 获取域名列表失败: {}", e.getMessage());
         }
 
+        if (isClientClosing()) {
+            return;
+        }
         try {
             logger.info("尝试从 Github 页面获取域名...");
             List<String> newDomains = getHtmlDomainAllViaGithub();
             if (!newDomains.isEmpty()) {
-                domainManager.updateDomains(newDomains);
-                logger.info("获取最新域名列表成功 (Github): {} -> {}", oldDomains, newDomains);
+                domainManager.mergeDomains(newDomains);
+                logger.info("已合并 GitHub 域名，候选共 {} 条", domainManager.getDomains().size());
                 return;
             }
             logger.warn("从 Github 获取的域名列表为空。");
-        } catch (Exception e) {
+        } catch (CompletionException e) {
             logger.warn("从 Github 获取域名列表失败: {}", e.getMessage());
         }
 
-        logger.error("获取最新域名列表失败: 所有方法均无法获取有效域名。");
+        logger.warn("未获取到可用的 HTML 域名清单，保留已有候选");
     }
 
     // == 核心数据获取层实现 ==
@@ -477,6 +484,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
      * 未完成
      * 移动作品到文件夹只对已经收藏作品的有效
      * 删除文件夹只能删除空文件夹
+     *
      * @param type       操作类型 (add/edit/move/del)
      * @param folderId   文件夹ID
      * @param folderName 文件夹名称（添加/重命名时需要）
@@ -514,7 +522,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
         JmHtmlResponse jmHtmlResponse = executePostRequest(urlBuilder.build(), formBuilder.build());
 
-        return new JmFavoriteFolderResult("ok", type.getDescription()+"成功");
+        return new JmFavoriteFolderResult("ok", type.getDescription() + "成功");
     }
 
     // == HTML 客户端暂不实现（使用 JmApiClient） ==
@@ -904,7 +912,6 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     public List<String> getHtmlDomainAllViaGithub() {
         String template = "https://jmcmomic.github.io/go/";
         int[] indexRange = new int[]{300, 309};
-        Set<String> domainSet = ConcurrentHashMap.newKeySet();
         List<String> urlsToFetch = new ArrayList<>();
         for (int i = indexRange[0]; i <= indexRange[1]; i++) {
             urlsToFetch.add(template + i + ".html");
@@ -915,12 +922,14 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         ExecutorService executor = Executors.newFixedThreadPool(poolSize);
 
         try {
-            // 每个URL创建一个异步任务，并收集所有的 CompletableFuture
-            List<CompletableFuture<Void>> futures = new ArrayList<>();
+            // 并发读取，按索引页及页内顺序合并，避免网络响应顺序影响选线。
+            List<CompletableFuture<List<String>>> futures = new ArrayList<>();
             for (String url : urlsToFetch) {
-                CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
-                    OkHttpClient client = this.httpClient;
-                    client = client.newBuilder().followRedirects(false).build();
+                CompletableFuture<List<String>> future = CompletableFuture.supplyAsync(() -> {
+                    if (isClientClosing()) {
+                        return List.of();
+                    }
+                    OkHttpClient client = httpClient.newBuilder().followRedirects(false).build();
                     Request request = new Request.Builder()
                             .url(url)
                             .get()
@@ -928,24 +937,21 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                     try (Response response = client.newCall(request).execute()) {
                         JmHtmlResponse jmHtmlResponse = new JmHtmlResponse(response);
                         jmHtmlResponse.requireSuccess();
-                        for (String domain : HtmlParser.parseJmPubHtml(jmHtmlResponse.getHtml())) {
-                            if (domain.startsWith("jm365")) {
-                                continue;
-                            }
-                            domainSet.add(domain);
-                        }
+                        return HtmlParser.parseJmPubHtml(jmHtmlResponse.getHtml());
                     } catch (IOException e) {
                         throw new NetworkException("Request failed due to I/O error", e);
                     }
-
                 }, executor);
-
                 futures.add(future);
             }
 
             // 等待所有并发请求完成
             CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-
+            return futures.stream()
+                    .flatMap(future -> future.join().stream())
+                    .filter(domain -> !domain.startsWith("jm365"))
+                    .distinct()
+                    .collect(Collectors.toList());
         } finally {
             executor.shutdown();
             try {
@@ -957,8 +963,6 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 Thread.currentThread().interrupt();
             }
         }
-
-        return domainSet.stream().toList();
     }
 
     private JmHtmlResponse executeGetRequest(HttpUrl url, boolean followRedirect) {

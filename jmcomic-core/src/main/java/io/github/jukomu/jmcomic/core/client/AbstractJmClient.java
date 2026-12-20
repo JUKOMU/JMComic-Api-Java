@@ -25,6 +25,7 @@ import io.github.jukomu.jmcomic.core.download.DownloadManager;
 import io.github.jukomu.jmcomic.core.download.task.AlbumDownloadTask;
 import io.github.jukomu.jmcomic.core.download.task.ImageDownloadTask;
 import io.github.jukomu.jmcomic.core.download.task.PhotoDownloadTask;
+import io.github.jukomu.jmcomic.core.net.interceptor.RetryAndDomainRedirectInterceptor;
 import io.github.jukomu.jmcomic.core.net.model.JmResponse;
 import io.github.jukomu.jmcomic.core.net.provider.DomainProbe;
 import io.github.jukomu.jmcomic.core.net.provider.JmDomainManager;
@@ -40,11 +41,7 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import java.io.IOException;
-import java.net.CookieManager;
-import java.net.CookiePolicy;
-import java.net.CookieStore;
-import java.net.HttpCookie;
-import java.net.URI;
+import java.net.*;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -210,10 +207,21 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
         }
     }
 
-    private void ensureInitializationActive() {
-        if (initializationState != InitializationState.INITIALIZING || Thread.currentThread().isInterrupted()) {
+    /**
+     * 在初始化阶段切换线路或应用结果前，检查客户端是否已关闭或任务是否已中断。
+     */
+    protected final void ensureInitializationActive() {
+        if (initializationState != InitializationState.INITIALIZING || isClientClosing()) {
             throw new CancellationException("Client initialization is no longer active.");
         }
+    }
+
+    /**
+     * 线路发现也可在初始化完成后调用，关闭或取消后应停止访问后续清单。
+     */
+    protected final boolean isClientClosing() {
+        return initializationState == InitializationState.CLOSED || resourcesClosed.get()
+                || initializationFuture.isCancelled() || Thread.currentThread().isInterrupted();
     }
 
     private void failInitialization(Throwable cause) {
@@ -313,7 +321,7 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
      * value -> 延迟(ms)，-1 表示请求超时
      */
     public Map<String, Integer> getDomainLatency() {
-        long timeoutMs = config.getDomainProbeTimeoutMs();
+        OkHttpClient client = createProbeClient();
         Map<String, Integer> result = new ConcurrentHashMap<>();
         List<CompletableFuture<Void>> futures = new ArrayList<>();
         CopyOnWriteArrayList<String> domains = this.domainManager.getDomains();
@@ -326,22 +334,13 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
                     .url(url)
                     .head()
                     .build();
-            OkHttpClient client = new OkHttpClient.Builder()
-                    .connectTimeout(java.time.Duration.ofMillis(timeoutMs))
-                    .readTimeout(java.time.Duration.ofMillis(timeoutMs))
-                    .build();
             futures.add(CompletableFuture.runAsync(() -> {
-                long start = System.currentTimeMillis();
-                boolean timedOut = false;
-                int latencyMs = 0;
-                try {
-                    try (Response ignored = client.newCall(request).execute()) {
-                        latencyMs = (int) (System.currentTimeMillis() - start);
-                    }
-                } catch (Exception ex) {
-                    timedOut = true;
+                long start = System.nanoTime();
+                try (Response ignored = client.newCall(request).execute()) {
+                    result.put(domain, (int) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+                } catch (IOException e) {
+                    result.put(domain, -1);
                 }
-                result.put(domain, timedOut ? -1 : latencyMs);
             }));
         }
 
@@ -1266,28 +1265,47 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
     // == 资源管理实现 ==
 
     /**
-     * 创建域名探活实现，默认用 HEAD 请求检测根路径可达性。
-     * 子类可以覆盖自定义。
-     * 当前默认实现无法正确探活，403 返回会被拦截。
+     * 单条线路的超时覆盖整个 HEAD 调用，包括连接和读取响应头。
+     */
+    private OkHttpClient createProbeClient() {
+        long timeoutMs = config.getDomainProbeTimeoutMs();
+        return RetryAndDomainRedirectInterceptor.singleAttemptBuilder(httpClient)
+                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+                .build();
+    }
+
+    /**
+     * 默认探测网站根路径，API 客户端可指定独立的探活路径。
      */
     protected DomainProbe createDomainProbe() {
-        long timeoutMs = config.getDomainProbeTimeoutMs();
+        return createDomainProbe("");
+    }
+
+    /**
+     * 通过 HEAD 判断线路可达性。4xx 说明服务器有响应，业务数据仍需实际请求校验。
+     *
+     * @param pathSegment 探活路径段，空字符串表示根路径
+     * @return 用于初始探活和复探的单线路探测器
+     */
+    protected final DomainProbe createDomainProbe(String pathSegment) {
         return domain -> {
+            if (isClientClosing()) {
+                return false;
+            }
             try {
                 HttpUrl url = new HttpUrl.Builder()
                         .scheme("https")
                         .host(domain)
+                        .addPathSegment(pathSegment)
                         .build();
                 Request request = new Request.Builder()
                         .url(url)
                         .head()
                         .build();
-                OkHttpClient probeClient = httpClient.newBuilder()
-                        .connectTimeout(java.time.Duration.ofMillis(timeoutMs))
-                        .readTimeout(java.time.Duration.ofMillis(timeoutMs))
-                        .build();
-                try (Response response = probeClient.newCall(request).execute()) {
-                    // 响应码 < 500 视为可达（4xx 说明服务器在线，仅权限/路径问题）
+                try (Response response = createProbeClient().newCall(request).execute()) {
                     return response.code() < 500;
                 }
             } catch (IOException e) {

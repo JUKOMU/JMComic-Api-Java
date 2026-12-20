@@ -10,6 +10,7 @@ import io.github.jukomu.jmcomic.api.exception.ResponseException;
 import io.github.jukomu.jmcomic.api.model.*;
 import io.github.jukomu.jmcomic.core.constant.JmConstants;
 import io.github.jukomu.jmcomic.core.util.JsonUtils;
+import okhttp3.HttpUrl;
 import org.apache.commons.lang3.StringUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Entities;
@@ -1996,7 +1997,8 @@ public final class ApiParser {
     }
 
     /**
-     * 从域名服务器的响应JSON中解析出域名列表
+     * 提取 jm3_Server 中每个 [host, label] 条目的主机名。
+     * 新清单没有可用条目时，兼容旧版 Server 字符串列表。
      *
      * @param jsonStr 域名服务器返回的、解密后的JSON字符串
      * @return 域名列表
@@ -2004,23 +2006,43 @@ public final class ApiParser {
     public static List<String> parseDomainsFromDomainServer(String jsonStr) {
         try {
             JsonObject root = JsonParser.parseString(jsonStr).getAsJsonObject();
-            JsonArray serverArray = root.has("Server") && root.get("Server").isJsonArray()
-                    ? root.getAsJsonArray("Server")
-                    : null;
-
-            if (serverArray == null || serverArray.isEmpty()) {
-                return Collections.emptyList();
-            }
-
-            List<String> resultList = new ArrayList<>();
-            for (JsonElement item : serverArray) {
-                resultList.add(item.getAsString());
-            }
-            return resultList;
-
-        } catch (Exception e) {
+            List<String> hosts = parseServerHosts(root.get("jm3_Server"), true);
+            return hosts.isEmpty() ? parseServerHosts(root.get("Server"), false) : hosts;
+        } catch (JsonParseException | IllegalStateException e) {
             throw new ParseResponseException("Failed to parse domain server response JSON", e);
         }
+    }
+
+    /**
+     * 按清单顺序提取主机名，跳过格式错误或未通过 OkHttp 主机名校验的条目。
+     *
+     * @param servers 域名清单中的 {@code jm3_Server} 或 {@code Server} 字段
+     * @param labeled 为 {@code true} 时读取 {@code [host, label]} 的首项，为 {@code false} 时直接读取字符串
+     * @return 去除首尾空白的主机名列表，保留重复项；字段缺失、非数组或无有效条目时返回空列表
+     */
+    private static List<String> parseServerHosts(JsonElement servers, boolean labeled) {
+        if (servers == null || !servers.isJsonArray()) {
+            return Collections.emptyList();
+        }
+        List<String> hosts = new ArrayList<>();
+        for (JsonElement item : servers.getAsJsonArray()) {
+            if (labeled) {
+                if (!item.isJsonArray() || item.getAsJsonArray().isEmpty()) {
+                    continue;
+                }
+                item = item.getAsJsonArray().get(0);
+            }
+            if (item.isJsonPrimitive() && item.getAsJsonPrimitive().isString()) {
+                String host = item.getAsString().trim();
+                try {
+                    new HttpUrl.Builder().host(host);
+                    hosts.add(host);
+                } catch (IllegalArgumentException ignored) {
+                    // 单条无效记录不影响同一清单中的其他主机名。
+                }
+            }
+        }
+        return hosts;
     }
 
     // == 辅助方法 ==

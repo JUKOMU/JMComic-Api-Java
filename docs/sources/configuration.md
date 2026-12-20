@@ -15,8 +15,8 @@ JmConfiguration config = new JmConfiguration.Builder()
 ```java
 JmConfiguration config = new JmConfiguration.Builder()
         .clientType(ClientType.HTML)           // 客户端类型: API 或 HTML
-        .apiDomains(List.of("https://..."))    // 自定义 API 域名列表
-        .htmlDomains(List.of("https://..."))   // 自定义 HTML 域名列表
+        .apiDomains(List.of("api.example.com")) // 自定义 API 域名列表
+        .htmlDomains(List.of("www.example.com")) // 自定义 HTML 域名列表
         .proxy("127.0.0.1", 7890)              // HTTP 代理
         .header("User-Agent", "custom-ua")     // 自定义请求头
         .timeout(Duration.ofSeconds(60))        // 请求超时（默认 30s）
@@ -46,7 +46,14 @@ JmConfiguration config = new JmConfiguration.Builder()
 | `cacheSize` | `int` | 100MB | 响应缓存大小（Byte） |
 | `closeTimeoutMs` | `long` | 60000 | 关闭时等待进行中任务完成 |
 | `domainProbeIntervalMs` | `long` | 600000 | 后台域名探活间隔 |
-| `domainProbeTimeoutMs` | `long` | 3000 | 初始域名探活单域名超时 |
+| `domainProbeTimeoutMs` | `long` | 3000 | 单条线路的 HEAD 探活超时，包含初次探活、复探和延迟测量 |
+
+`apiDomains` 和 `htmlDomains` 只填写主机名，不带协议、端口或路径。客户端使用 HTTPS。
+初始化时先保留配置的候选及其顺序，未配置时使用内置候选。远程清单中的新域名去重后追加，清单为空或获取失败时保留已有候选。
+
+客户端等待本轮并行探活完成。探活不使用业务重试次数，单条线路的超时不限制整个初始化过程。
+API 客户端优先在探活成功的线路上请求 `GET /setting`，每条线路至多尝试一次，使用 `timeout`。
+手动选线时只在指定线路上请求设置。
 
 ## API vs HTML 客户端
 
@@ -82,6 +89,6 @@ domain.probe.interval.ms=600000
 domain.probe.timeout.ms=3000
 close.timeout.ms=30000
 header.User-Agent=custom-ua
-api.domains=https://api1.example.com, https://api2.example.com
-html.domains=https://www.example.com
+api.domains=api1.example.com, api2.example.com
+html.domains=www.example.com
 ```
