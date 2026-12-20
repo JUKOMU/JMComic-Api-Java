@@ -3,6 +3,7 @@ package io.github.jukomu.jmcomic.core.net.model;
 import io.github.jukomu.jmcomic.api.exception.ResourceNotFoundException;
 import io.github.jukomu.jmcomic.api.exception.ResponseException;
 import okhttp3.Response;
+import org.apache.commons.lang3.StringUtils;
 
 /**
  * @author JUKOMU
@@ -63,5 +64,20 @@ public class JmHtmlResponse extends JmResponse {
             start++;
         }
         return text.substring(start);
+    }
+
+    /**
+     * 获取业务页面正文，避免将去除前缀后的空白内容解析为有效结果。
+     * 允许空内容的域名清单仍使用 {@link #getHtml()}。
+     *
+     * @return 去除前缀后的非空白正文
+     * @throws ResponseException 正文为空或仅含空白字符时抛出
+     */
+    public String requireHtml() {
+        String html = getHtml();
+        if (StringUtils.isBlank(html)) {
+            throw new ResponseException("Empty HTML response", getHttpCode());
+        }
+        return html;
     }
 }
