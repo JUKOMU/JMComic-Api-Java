@@ -349,6 +349,13 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
         return result;
     }
 
+    /**
+     * 图片、探活及通用 HTTP 请求使用的客户端，移动端可在这里隔离登录会话。
+     */
+    protected OkHttpClient auxiliaryClient() {
+        return httpClient;
+    }
+
     @Override
     public byte[] fetchImageBytes(JmImage image) {
         Request request = new Request.Builder()
@@ -359,9 +366,9 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
         /*
          * 图片下载用独立的读超时，避免大图因为全局超时太短下不来。
          */
-        OkHttpClient imageClient = httpClient;
+        OkHttpClient imageClient = auxiliaryClient();
         if (!config.getImageTimeout().equals(config.getTimeout())) {
-            imageClient = httpClient.newBuilder()
+            imageClient = imageClient.newBuilder()
                     .readTimeout(config.getImageTimeout())
                     .build();
         }
@@ -1080,7 +1087,7 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
 
     @Override
     public BaseDownloadTask createDownloadTask(JmImage image, Path path) {
-        ImageDownloadTask task = new ImageDownloadTask(image, httpClient, path.resolve(image.getFilename()), path.resolve(image.getFilename() + ".tmp"), config.getImageTimeout(), downloadManager);
+        ImageDownloadTask task = new ImageDownloadTask(image, auxiliaryClient(), path.resolve(image.getFilename()), path.resolve(image.getFilename() + ".tmp"), config.getImageTimeout(), downloadManager);
         task.setType(TaskType.IMAGE);
         return task;
     }
@@ -1099,7 +1106,7 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
      * @return 通用禁漫响应类
      */
     public JmResponse executeRequest(Request request) throws ResponseException, NetworkException {
-        try (Response response = httpClient.newCall(request).execute()) {
+        try (Response response = auxiliaryClient().newCall(request).execute()) {
             JmResponse jmResponse = new JmResponse(response);
             jmResponse.requireSuccess();
             return jmResponse;
@@ -1269,7 +1276,7 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
      */
     private OkHttpClient createProbeClient() {
         long timeoutMs = config.getDomainProbeTimeoutMs();
-        return RetryAndDomainRedirectInterceptor.singleAttemptBuilder(httpClient)
+        return RetryAndDomainRedirectInterceptor.singleAttemptBuilder(auxiliaryClient())
                 .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                 .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
