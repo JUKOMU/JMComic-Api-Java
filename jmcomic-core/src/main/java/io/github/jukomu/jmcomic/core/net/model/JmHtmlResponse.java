@@ -57,9 +57,11 @@ public class JmHtmlResponse extends JmResponse {
             return "";
         }
 
-        while (text.charAt(0) < 0 || text.charAt(0) > 127) {
-            text = text.substring(1);
+        // 清单可能只有 BOM 等前缀，去除后按空内容处理。
+        int start = 0;
+        while (start < text.length() && text.charAt(start) > 127) {
+            start++;
         }
-        return text;
+        return text.substring(start);
     }
 }

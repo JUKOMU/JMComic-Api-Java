@@ -38,7 +38,7 @@ public final class JmDomainManager {
      */
     static final int DEAD_MARK = Integer.MAX_VALUE / 2;
 
-    private final CopyOnWriteArrayList<String> domains;
+    private final CopyOnWriteArrayList<String> domains = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, AtomicInteger> failureCounts = new ConcurrentHashMap<>();
     private final ThreadLocal<Boolean> initializationContext = new ThreadLocal<>();
     private volatile InitializationState initializationState = InitializationState.INITIALIZING;
@@ -52,8 +52,56 @@ public final class JmDomainManager {
     private volatile boolean allDeadFallback;
 
     public JmDomainManager(List<String> domains) {
-        this.domains = new CopyOnWriteArrayList<>(domains);
-        domains.forEach(domain -> failureCounts.putIfAbsent(domain, new AtomicInteger(0)));
+        mergeDomains(domains);
+    }
+
+    /**
+     * 按 OkHttp 的规则规范化主机名，使候选去重和手动选线使用相同的匹配规则。
+     *
+     * @param domain 不带协议、端口或路径的主机名
+     * @return OkHttp 实际请求使用的主机名
+     * @throws IllegalArgumentException 主机名无效时抛出
+     */
+    private static String canonicalHost(String domain) {
+        return new HttpUrl.Builder().scheme("https").host(domain).build().host();
+    }
+
+    /**
+     * 按首次出现的顺序追加候选，保留已有线路的原始写法和失败计数。
+     * OkHttp 发出请求时会规范化 host，两种写法共用同一个计数器。
+     *
+     * @param newDomains 待合并的主机名列表
+     */
+    public synchronized void mergeDomains(List<String> newDomains) {
+        List<String> additions = new ArrayList<>();
+        for (String domain : newDomains) {
+            String host;
+            try {
+                host = canonicalHost(domain);
+            } catch (IllegalArgumentException e) {
+                logger.warn("跳过无效的候选主机名，请仅提供 host");
+                continue;
+            }
+            AtomicInteger count = new AtomicInteger();
+            if (failureCounts.putIfAbsent(host, count) == null) {
+                if (!host.equals(domain)) {
+                    failureCounts.put(domain, count);
+                }
+                additions.add(domain);
+            }
+        }
+        domains.addAll(additions);
+    }
+
+    /**
+     * 返回初始化请求的候选快照。失败较少的线路优先，计数相同时保持候选顺序。
+     *
+     * @return 每条线路最多出现一次的尝试顺序
+     */
+    public List<String> getInitializationDomains() {
+        return domains.stream()
+                .sorted(Comparator.comparingInt(domain -> failureCounts.get(domain).get()))
+                .collect(Collectors.toList());
     }
 
     /**
@@ -110,11 +158,10 @@ public final class JmDomainManager {
     /**
      * 更新域名列表并清空所有失败计数。
      */
-    public void updateDomains(List<String> newDomains) {
+    public synchronized void updateDomains(List<String> newDomains) {
         domains.clear();
-        domains.addAll(newDomains);
         failureCounts.clear();
-        domains.forEach(domain -> failureCounts.putIfAbsent(domain, new AtomicInteger(0)));
+        mergeDomains(newDomains);
     }
 
     public CopyOnWriteArrayList<String> getDomains() {
@@ -129,14 +176,10 @@ public final class JmDomainManager {
      * @throws IllegalArgumentException 主机名无效或未列入候选域
      */
     public String requireCandidateDomain(String domain) {
-        String host = new HttpUrl.Builder().scheme("https").host(domain).build().host();
+        String host = canonicalHost(domain);
         for (String candidate : domains) {
-            try {
-                if (new HttpUrl.Builder().scheme("https").host(candidate).build().host().equals(host)) {
-                    return candidate;
-                }
-            } catch (IllegalArgumentException e) {
-                logger.debug("Skipping malformed candidate domain", e);
+            if (canonicalHost(candidate).equals(host)) {
+                return candidate;
             }
         }
         throw new IllegalArgumentException("Domain is not in the current domain list: " + domain);

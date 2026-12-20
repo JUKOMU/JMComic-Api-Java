@@ -33,7 +33,10 @@ public final class JmConstants {
     public static final String APP_TOKEN_SECRET_2 = "18comicAPPContent"; // 用于特殊接口
     public static final String APP_DATA_SECRET = "185Hcomic3PAPP7R";
     public static final String API_DOMAIN_SERVER_SECRET = "diosfjckwpqpdfjkvnqQjsik";
-    public static String APP_VERSION = "2.1.14";
+    /**
+     * 移动端请求使用的 App 版本，初始化时只接受 /setting 返回的更高版本。
+     */
+    public static volatile String APP_VERSION = "2.1.15";
 
     // == 基础 API 端点路径 ==
     public static final String API_SETTING = "setting";

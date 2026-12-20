@@ -2,10 +2,7 @@ package io.github.jukomu.jmcomic.core.net.interceptor;
 
 import io.github.jukomu.jmcomic.core.constant.JmConstants;
 import io.github.jukomu.jmcomic.core.net.provider.JmDomainManager;
-import okhttp3.HttpUrl;
-import okhttp3.Interceptor;
-import okhttp3.Request;
-import okhttp3.Response;
+import okhttp3.*;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +30,24 @@ public final class RetryAndDomainRedirectInterceptor implements Interceptor {
         this.domainManager = domainManager;
     }
 
+    /**
+     * 派生用于指定线路的单次请求客户端，沿用原有请求头、代理、连接池和调度器。
+     * 探活和初始化自行判断线路是否可用，业务重试、超时覆盖及成功计数均不参与。
+     *
+     * @param client 当前实例的业务客户端
+     * @return 可继续配置超时的客户端构建器
+     */
+    public static OkHttpClient.Builder singleAttemptBuilder(OkHttpClient client) {
+        OkHttpClient.Builder builder = client.newBuilder().retryOnConnectionFailure(false);
+        Interceptor headersOnly = chain -> {
+            Request request = chain.request();
+            return chain.proceed(addDomainHeaders(request, request.url().host()));
+        };
+        builder.interceptors().replaceAll(interceptor ->
+                interceptor instanceof RetryAndDomainRedirectInterceptor ? headersOnly : interceptor);
+        return builder;
+    }
+
     @NotNull
     @Override
     public Response intercept(@NotNull Chain chain) throws IOException {
@@ -54,9 +69,9 @@ public final class RetryAndDomainRedirectInterceptor implements Interceptor {
                 }
                 // 如果是占位符请求，总是用最佳域名替换
                 Request requestToProceed1 = replaceHost(originalRequest, bestDomain);
-                requestToProceed = addAddHeaders(requestToProceed1, bestDomain);
+                requestToProceed = addDomainHeaders(requestToProceed1, bestDomain);
             } else {
-                requestToProceed = addAddHeaders(originalRequest, originalRequest.url().host());
+                requestToProceed = addDomainHeaders(originalRequest, originalRequest.url().host());
             }
 
             HttpUrl requestUrl = requestToProceed.url();
@@ -169,12 +184,9 @@ public final class RetryAndDomainRedirectInterceptor implements Interceptor {
                 .build();
     }
 
-    private Request addAddHeaders(Request request, String newHost) {
-        HttpUrl newUrl = request.url().newBuilder()
-                .build();
+    private static Request addDomainHeaders(Request request, String newHost) {
         String origin = "https://" + newHost;
         return request.newBuilder()
-                .url(newUrl)
                 .header("Authority", newHost)
                 .header("Origin", origin)
                 .header("Referer", origin)

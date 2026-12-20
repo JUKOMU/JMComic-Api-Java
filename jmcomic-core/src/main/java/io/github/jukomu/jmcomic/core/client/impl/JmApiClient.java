@@ -11,6 +11,7 @@ import io.github.jukomu.jmcomic.core.client.AbstractJmClient;
 import io.github.jukomu.jmcomic.core.config.JmConfiguration;
 import io.github.jukomu.jmcomic.core.constant.JmConstants;
 import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool;
+import io.github.jukomu.jmcomic.core.net.interceptor.RetryAndDomainRedirectInterceptor;
 import io.github.jukomu.jmcomic.core.net.model.JmApiResponse;
 import io.github.jukomu.jmcomic.core.net.model.JmHtmlResponse;
 import io.github.jukomu.jmcomic.core.net.model.JmResponse;
@@ -24,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -62,22 +64,67 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         super(config, httpClient, cookieManager, domainManager);
     }
 
+    /**
+     * HEAD 只能确认线路可达。初始化以 GET /setting 返回可用配置为准，
+     * 每个候选只尝试一次，手动模式仅访问选定的线路。
+     */
     @Override
     protected void initialize() {
-        updateSetting();
+        List<String> candidates = isManualDomain()
+                ? List.of(requestHost()) : domainManager.getInitializationDomains();
+        OkHttpClient client = RetryAndDomainRedirectInterceptor.singleAttemptBuilder(httpClient)
+                .callTimeout(config.getTimeout())
+                .build();
+        JmClientInitializationException failure = null;
+        for (String domain : candidates) {
+            ensureInitializationActive();
+            if (isManualDomain() && !domain.equals(requestHost())) {
+                continue;
+            }
+            HttpUrl url = new HttpUrl.Builder().scheme("https").host(domain)
+                    .addPathSegment(JmConstants.API_SETTING).build();
+            String timestamp = String.valueOf(Instant.now().getEpochSecond());
+            Call call = client.newCall(buildApiRequest(url, null, JmConstants.APP_TOKEN_SECRET, timestamp));
+            try {
+                JsonObject setting = parseInitialSetting(executeApiCall(call, timestamp));
+                ensureInitializationActive();
+                updateSetting(setting);
+                domainManager.reportSuccess(domain);
+                return;
+            } catch (JmComicException | JsonParseException e) {
+                ensureInitializationActive();
+                // OkHttp 的整次调用超时也会取消 Call，此时仍可换线。主动取消则立即终止。
+                if (call.isCanceled() && !(e.getCause() instanceof InterruptedIOException)) {
+                    throw new JmClientInitializationException("GET /setting was cancelled.", e);
+                }
+                domainManager.reportFailure(domain);
+                JmClientInitializationException error = new JmClientInitializationException(
+                        "Failed to initialize from /setting on " + domain, e);
+                if (failure == null) {
+                    failure = error;
+                } else {
+                    failure.addSuppressed(error);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+        throw new JmClientInitializationException("No candidate available for /setting.");
     }
 
     @Override
     public void updateDomains() {
         logger.info("开始获取最新域名列表");
-        boolean success = false;
-        String oldDomains = domainManager.getDomains().toString();
 
         /*
          * 遍历域名服务器列表，请求拿加密的 HTML -> 解密 -> 解析 JSON 提取域名，
          * 拿到非空列表就停。
          */
         for (String url : JmConstants.API_URL_DOMAIN_SERVER_LIST) {
+            if (isClientClosing()) {
+                return;
+            }
             try {
                 Request request = new Request.Builder()
                         .url(url)
@@ -94,38 +141,65 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                     continue;
                 }
 
-                domainManager.updateDomains(newDomains);
-                logger.info("获取最新域名列表成功: {} -> {}", oldDomains, newDomains);
-                success = true;
-                break;
-            } catch (Exception e) {
+                domainManager.mergeDomains(newDomains);
+                logger.info("已合并 API 域名，候选共 {} 条", domainManager.getDomains().size());
+                return;
+            } catch (JmComicException | UncheckedIOException e) {
                 logger.warn("从 {} 获取域名列表失败: {}", url, e.getMessage());
             }
         }
-
-        if (!success) {
-            logger.error("获取最新域名列表失败。");
-        }
+        logger.warn("未获取到可用的 API 域名清单，保留已有候选");
     }
 
     /**
-     * 从服务器拿最新配置，动态更新本地版本号和图片 CDN 域名。
+     * 校验设置响应的业务状态和数据类型，避免空数据被通用解密逻辑解释为其他资源。
      */
-    private void updateSetting() {
-        logger.info("开始获取最新API客户端设置");
-        Map setting = setting();
-        String jm3Version = (String) setting.getOrDefault("jm3_version", null);
-        String imgHost = (String) setting.getOrDefault("img_host", null);
-
-        // 仅在远程版本号高于本地版本号时更新，避免版本回退
-        if (compareVersion(jm3Version, JmConstants.APP_VERSION) > 0) {
-            logger.info("当前API客户端版本[{}]，更新API客户端版本[{}] -> [{}]", JmConstants.APP_VERSION, JmConstants.APP_VERSION, jm3Version);
-            JmConstants.APP_VERSION = jm3Version;
-        } else {
-            logger.info("当前API客户端版本[{}]，更新API客户端版本[{}] -> [{}]", JmConstants.APP_VERSION, JmConstants.APP_VERSION, JmConstants.APP_VERSION);
+    private static JsonObject parseInitialSetting(JmApiResponse response) {
+        int status = response.getHttpCode();
+        if (status < 200 || status >= 300) {
+            throw new ResponseException("GET /setting HTTP " + status, status);
         }
+        JsonObject envelope = JsonUtils.fromJson(response.getText(), JsonObject.class);
+        if (envelope == null || !(envelope.get("code") instanceof JsonPrimitive code) || !code.isNumber()) {
+            throw new ResponseException("Invalid /setting response code");
+        }
+        if (code.getAsDouble() != 200) {
+            throw new ResponseException("GET /setting returned code " + code.getAsString(), code.getAsInt());
+        }
+        if (!(envelope.get("data") instanceof JsonPrimitive data) || !data.isString() || data.getAsString().isBlank()) {
+            throw new ParseResponseException("Missing /setting data");
+        }
+        JsonObject setting = JsonUtils.fromJson(response.getDecodedData(), JsonObject.class);
+        if (setting == null) {
+            throw new ParseResponseException("Empty /setting object");
+        }
+        return setting;
+    }
 
-        String imageHost = normalizeImageHost(imgHost);
+    /**
+     * 版本和图片域名可单独返回，至少应有一项可用。校验完成后再更新共享配置。
+     */
+    private static void updateSetting(JsonObject setting) {
+        String jm3Version = settingString(setting, "jm3_version");
+        String imageHost = normalizeImageHost(settingString(setting, "img_host"));
+        if (jm3Version == null && imageHost == null) {
+            throw new ParseResponseException("No usable version or image host in /setting");
+        }
+        if (jm3Version != null) {
+            if (!jm3Version.matches("[0-9]+(\\.[0-9]+)*")) {
+                throw new ParseResponseException("Invalid jm3_version in /setting");
+            }
+            // 多个客户端可能并发初始化，版本比较和写入必须保持原子性。
+            synchronized (JmConstants.class) {
+                try {
+                    if (compareVersion(jm3Version, JmConstants.APP_VERSION) > 0) {
+                        JmConstants.APP_VERSION = jm3Version;
+                    }
+                } catch (NumberFormatException e) {
+                    throw new ParseResponseException("Invalid jm3_version in /setting", e);
+                }
+            }
+        }
         if (imageHost != null) {
             boolean added;
             synchronized (JmConstants.DEFAULT_IMAGE_DOMAINS) {
@@ -135,6 +209,20 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 logger.info("添加动态图片域名[{}]，当前图片域名列表: {}", imageHost, JmConstants.DEFAULT_IMAGE_DOMAINS);
             }
         }
+    }
+
+    /**
+     * 可选字段允许缺失或留空，非字符串值表示当前线路返回了不兼容的配置。
+     */
+    private static String settingString(JsonObject setting, String key) {
+        JsonElement value = setting.get(key);
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw new ParseResponseException("Invalid " + key + " in /setting");
+        }
+        return StringUtils.trimToNull(value.getAsString());
     }
 
     /**
@@ -184,20 +272,20 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         String[] parts2 = v2.split("\\.");
 
         int length = Math.max(parts1.length, parts2.length);
+        int result = 0;
 
         for (int i = 0; i < length; i++) {
             // 获取每一段的数值，如果超出数组范围，则默认为 0
             int num1 = (i < parts1.length) ? Integer.parseInt(parts1[i]) : 0;
             int num2 = (i < parts2.length) ? Integer.parseInt(parts2[i]) : 0;
 
-            if (num1 > num2) {
-                return 1;
-            } else if (num1 < num2) {
-                return -1;
+            // 首个不同的分段决定大小，其余分段仍需验证是否为有效整数。
+            if (result == 0) {
+                result = Integer.compare(num1, num2);
             }
         }
 
-        return 0;
+        return result;
     }
 
     /**
@@ -1943,12 +2031,19 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         return first.port() == second.port() && first.scheme().equals(second.scheme()) && first.host().equals(second.host());
     }
 
+    /**
+     * 请求签名和响应解密共用本次请求的时间戳。
+     */
+    private Request buildApiRequest(HttpUrl url, RequestBody body, String secret, String timestamp) {
+        String[] token = JmCryptoTool.generateToken(timestamp, secret, body == null ? "" : JmConstants.APP_VERSION);
+        Request.Builder builder = body == null ? getGetRequestBuilder(url) : getPostRequestBuilder(url, body);
+        return addAppHeader(builder, token[0], token[1]).build();
+    }
+
     private JmApiResponse sendApiRequest(OkHttpClient client, HttpUrl url, RequestBody body, String secret,
                                          Binding authorization) {
         String timestamp = String.valueOf(Instant.now().getEpochSecond());
-        String[] token = JmCryptoTool.generateToken(timestamp, secret, body == null ? "" : JmConstants.APP_VERSION);
-        Request.Builder builder = body == null ? getGetRequestBuilder(url) : getPostRequestBuilder(url, body);
-        Request request = addAppHeader(builder, token[0], token[1]).build();
+        Request request = buildApiRequest(url, body, secret, timestamp);
         if (authorization != null) {
             boolean followRedirects = client.followRedirects();
             client = client.newBuilder().addNetworkInterceptor(chain -> {
@@ -1969,7 +2064,14 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 return response;
             }).build();
         }
-        try (Response response = client.newCall(request).execute()) {
+        return executeApiCall(client.newCall(request), timestamp);
+    }
+
+    /**
+     * 在释放底层响应前读完正文，业务层可继续校验并解密响应。
+     */
+    private static JmApiResponse executeApiCall(Call call, String timestamp) {
+        try (Response response = call.execute()) {
             JmApiResponse result = new JmApiResponse(response, timestamp);
             result.getContent();
             return result;
@@ -2003,29 +2105,6 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
     @Override
     protected DomainProbe createDomainProbe() {
-        long timeoutMs = config.getDomainProbeTimeoutMs();
-        return domain -> {
-            try {
-                HttpUrl url = new HttpUrl.Builder()
-                        .scheme("https")
-                        .host(domain)
-                        .addPathSegment(JmConstants.API_SETTING)
-                        .build();
-                Request request = new Request.Builder()
-                        .url(url)
-                        .head()
-                        .build();
-                OkHttpClient probeClient = httpClient.newBuilder()
-                        .connectTimeout(java.time.Duration.ofMillis(timeoutMs))
-                        .readTimeout(java.time.Duration.ofMillis(timeoutMs))
-                        .build();
-                try (Response response = probeClient.newCall(request).execute()) {
-                    // 响应码 < 500 视为可达（4xx 说明服务器在线，仅权限/路径问题）
-                    return response.code() < 500;
-                }
-            } catch (IOException e) {
-                return false;
-            }
-        };
+        return createDomainProbe(JmConstants.API_SETTING);
     }
 }
