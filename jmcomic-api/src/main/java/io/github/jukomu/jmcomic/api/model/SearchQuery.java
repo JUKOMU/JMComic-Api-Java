@@ -79,9 +79,9 @@ public final class SearchQuery {
     }
 
     /**
-     * 获取网页端特有的子分类
+     * 获取分类筛选使用的副分类
      *
-     * @return 子分类的 Optional 包装
+     * @return 副分类，未指定时为 null
      */
     public SubCategory getSubCategory() {
         return subCategory;
