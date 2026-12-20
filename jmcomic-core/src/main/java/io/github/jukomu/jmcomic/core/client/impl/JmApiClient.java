@@ -31,10 +31,12 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.function.Function;
@@ -70,16 +72,16 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
      */
     @Override
     protected void initialize() {
-        List<String> candidates = isManualDomain()
-                ? List.of(requestHost()) : domainManager.getInitializationDomains();
+        Set<String> remaining = new LinkedHashSet<>(domainManager.getInitializationDomains());
         OkHttpClient client = RetryAndDomainRedirectInterceptor.singleAttemptBuilder(httpClient)
                 .callTimeout(config.getTimeout())
                 .build();
         JmClientInitializationException failure = null;
-        for (String domain : candidates) {
+        while (!remaining.isEmpty()) {
             ensureInitializationActive();
-            if (isManualDomain() && !domain.equals(requestHost())) {
-                continue;
+            String domain = nextInitializationDomain(remaining);
+            if (domain == null) {
+                break;
             }
             HttpUrl url = new HttpUrl.Builder().scheme("https").host(domain)
                     .addPathSegment(JmConstants.API_SETTING).build();
@@ -111,6 +113,18 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
             throw failure;
         }
         throw new JmClientInitializationException("No candidate available for /setting.");
+    }
+
+    /**
+     * 与手动切线共用实例锁，保证选线模式和主机名来自同一次选择。网络请求在锁外执行。
+     * 自动模式按探活顺序取下一条，手动模式只允许尚未尝试的指定线路。
+     *
+     * @param remaining 按优先级排列的未尝试候选，选中后移除
+     * @return 本次请求的主机名，指定线路不可再尝试时返回 {@code null}
+     */
+    private synchronized String nextInitializationDomain(Set<String> remaining) {
+        String domain = isManualDomain() ? requestHost() : remaining.iterator().next();
+        return remaining.remove(domain) ? domain : null;
     }
 
     @Override
@@ -379,7 +393,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         Request request = addAppHeader(getGetRequestBuilder(scrambleUrl), token[0], token[1]).build();
         JmResponse response1 = executeRequest(request);
         JmHtmlResponse jmHtmlResponse = new JmHtmlResponse(response1);
-        String scrambleId = ApiParser.parsePhotoScrambleId(jmHtmlResponse.getHtml());
+        String scrambleId = ApiParser.parsePhotoScrambleId(jmHtmlResponse.requireHtml());
         JmPhoto jmPhoto = ApiParser.parsePhoto(photoJson, scrambleId);
         cacheJmPhoto(jmPhoto);
         return jmPhoto;

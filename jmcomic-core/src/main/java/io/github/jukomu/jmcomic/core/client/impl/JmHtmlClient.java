@@ -108,7 +108,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         } catch (ResourceNotFoundException e) {
             throw new AlbumNotFoundException(albumId, e);
         }
-        JmAlbum jmAlbum = HtmlParser.parseAlbum(jmHtmlResponse.getHtml());
+        JmAlbum jmAlbum = HtmlParser.parseAlbum(jmHtmlResponse.requireHtml());
         cacheJmAlbum(jmAlbum);
         return jmAlbum;
 
@@ -135,7 +135,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         } catch (ResourceNotFoundException e) {
             throw new PhotoNotFoundException(photoId, e);
         }
-        JmPhoto jmPhoto = HtmlParser.parsePhoto(jmHtmlResponse.getHtml());
+        JmPhoto jmPhoto = HtmlParser.parsePhoto(jmHtmlResponse.requireHtml());
         cacheJmPhoto(jmPhoto);
         return jmPhoto;
 
@@ -156,18 +156,18 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .addQueryParameter("o", query.getOrderBy().getValue())
                 .addQueryParameter("t", query.getTimeOption().getValue());
 
-        JmHtmlResponse jmHtmlResponse = executeGetRequest(urlBuilder.build());
+        String html = executeGetRequest(urlBuilder.build()).requireHtml();
         /*
          * 搜索条件精确匹配到唯一本子时，禁漫会 302 到详情页而不是返回列表，
          * 这时需把详情页包装成单条结果的 SearchPage。
          */
-        if (isAlbumDetailPage(jmHtmlResponse.getHtml())) {
-            JmAlbum album = HtmlParser.parseAlbum(jmHtmlResponse.getHtml());
+        if (isAlbumDetailPage(html)) {
+            JmAlbum album = HtmlParser.parseAlbum(html);
             // 将单个 Album 包装成 SearchPage
             JmAlbumMeta meta = new JmAlbumMeta(album.id(), album.title(), album.authors(), album.tags());
             return new JmSearchPage(1, 1, 1, List.of(meta));
         } else {
-            return HtmlParser.parseSearchPage(jmHtmlResponse.getHtml(), query.getPage());
+            return HtmlParser.parseSearchPage(html, query.getPage());
         }
     }
 
@@ -184,7 +184,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .addQueryParameter("t", query.getTimeOption().getValue());
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(urlBuilder.build());
-        return HtmlParser.parseSearchPage(jmHtmlResponse.getHtml(), query.getPage());
+        return HtmlParser.parseSearchPage(jmHtmlResponse.requireHtml(), query.getPage());
     }
 
     @Override
@@ -208,7 +208,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         }
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(url.build());
-        JmFavoritePage jmFavoritePage = HtmlParser.parseFavoritePage(jmHtmlResponse.getHtml(), page);
+        JmFavoritePage jmFavoritePage = HtmlParser.parseFavoritePage(jmHtmlResponse.requireHtml(), page);
         cacheJmFavoritePage(jmFavoritePage);
         return jmFavoritePage;
     }
@@ -460,7 +460,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .addQueryParameter("o", OrderBy.LATEST.getValue());
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(urlBuilder.build());
-        return HtmlParser.parseSearchPage(jmHtmlResponse.getHtml(), page);
+        return HtmlParser.parseSearchPage(jmHtmlResponse.requireHtml(), page);
     }
 
     /**
@@ -575,7 +575,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .addPathSegment("watchlist");
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(urlBuilder.build());
-        return HtmlParser.parseWatchHistory(jmHtmlResponse.getHtml());
+        return HtmlParser.parseWatchHistory(jmHtmlResponse.requireHtml());
     }
 
     @Override
@@ -601,7 +601,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     public List<JmPromoteCategory> getPromote() {
         HttpUrl url = newHttpUrlBuilder().build();
         JmHtmlResponse jmHtmlResponse = executeGetRequest(url);
-        return HtmlParser.parsePromote(jmHtmlResponse.getHtml());
+        return HtmlParser.parsePromote(jmHtmlResponse.requireHtml());
     }
 
     /**
@@ -634,7 +634,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         urlBuilder.addQueryParameter("page", String.valueOf(page));
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(urlBuilder.build());
-        return HtmlParser.parseSearchPage(jmHtmlResponse.getHtml(), page);
+        return HtmlParser.parseSearchPage(jmHtmlResponse.requireHtml(), page);
     }
 
     @Override
