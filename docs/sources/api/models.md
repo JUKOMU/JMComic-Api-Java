@@ -39,6 +39,8 @@
 | `FavoriteQuery` | 收藏查询条件（Builder） |
 | `JmFavoriteFolderResult` | 文件夹操作结果 |
 | `JmTagFavorite` | 收藏标签 |
+| `JmTagBlock` | 标签名称及屏蔽标记 |
+| `JmTagBlockStatus` | 账号屏蔽设置、可选标签、等级和冷却信息 |
 
 ## 用户与签到
 
@@ -91,7 +93,7 @@
 | 类 | 说明 |
 |----|------|
 | `JmWeeklyPicksList` | 每周必看期数列表 |
-| `JmWeeklyPicksDetail` | 每周必看某期详情 |
+| `JmWeeklyPicksDetail` | 每周必看某期分栏的总条数、当前页码和条目列表 |
 | `JmWeeklyPicksType` | 每周必看类型 |
 | `JmWeeklyPicksCategory` | 每周必看分类 |
 

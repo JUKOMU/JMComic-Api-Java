@@ -2,9 +2,11 @@ package io.github.jukomu.jmcomic.api.client;
 
 import io.github.jukomu.jmcomic.api.enums.FavoriteFolderType;
 import io.github.jukomu.jmcomic.api.enums.VoteType;
+import io.github.jukomu.jmcomic.api.exception.ParseResponseException;
+import io.github.jukomu.jmcomic.api.exception.ResponseException;
 import io.github.jukomu.jmcomic.api.model.*;
-import io.github.jukomu.jmcomic.api.exception.*;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -197,6 +199,22 @@ public interface JmClient {
     JmComment replyToBlogComment(String albumId, String blogId, String commentText, String parentCommentId);
 
     /**
+     * 按目标评论或回复自身的 CID 删除，权限由服务端校验。
+     *
+     * @param commentId 目标 CID，不能使用回复的父评论 ID 代替
+     * @throws ResponseException 服务端拒绝删除或未确认成功
+     */
+    void deleteComment(String commentId);
+
+    /**
+     * 删除指定评论或回复，同时提交其关联的漫画、博客或小说 ID。
+     *
+     * @param comment 从评论列表取得的目标项，必须包含自身 CID
+     * @throws ResponseException 服务端拒绝删除或未确认成功
+     */
+    void deleteComment(JmComment comment);
+
+    /**
      * 对评论进行投票（点赞/点踩）
      *
      * @param commentId 评论ID
@@ -256,6 +274,21 @@ public interface JmClient {
      * @param tags 标签名称列表
      */
     void removeFavoriteTags(List<String> tags);
+
+    /**
+     * 获取当前账号的标签屏蔽设置，包含可选标签、已保存选择、编辑权限及冷却时间。
+     * 屏蔽设置与标签收藏相互独立。
+     */
+    JmTagBlockStatus getTagsBlock();
+
+    /**
+     * 使用完整的标签选择覆盖当前屏蔽设置。写入结果不确定时应重新读取设置核对。
+     *
+     * @param tags 要屏蔽的全部标签，空列表表示清空屏蔽
+     * @throws IllegalArgumentException 列表为 null 或含空白、null 标签
+     * @throws ResponseException        服务端拒绝保存或未确认成功
+     */
+    void setBlockedTags(List<String> tags);
 
     // == 点赞 ==
 
@@ -339,12 +372,15 @@ public interface JmClient {
     JmWeeklyPicksList getWeeklyPicksList();
 
     /**
-     * 获取每周必看详情
+     * 按期数和分栏获取每周必看的一页内容。服务端在越界时可能重复返回已有条目，
+     * 客户端保留返回的列表，调用方可在累计条数达到总数时停止翻页。
      *
-     * @param categoryId 每周必看期数ID，从 getWeeklyPicksList() 获取
-     * @return 每周必看详情
+     * @param categoryId 期数 ID，空字符串表示最新一期
+     * @param type       分栏 ID，取自 {@link #getWeeklyPicksList()}，如 manga 或 another
+     * @param page       页码，从 1 开始
+     * @return 当前页及该分栏的总条数
      */
-    JmWeeklyPicksDetail getWeeklyPicksDetail(String categoryId);
+    JmWeeklyPicksDetail getWeeklyPicksDetail(String categoryId, String type, int page);
 
     // == 通知与活动 ==
 
@@ -466,6 +502,17 @@ public interface JmClient {
      * @throws ParseResponseException 回执缺少有效消息或格式异常
      */
     JmDailyCheckInResult doDailyCheckin(String userId, int dailyId);
+
+    /**
+     * 使用补签机会为指定日期签到。可用额度见 {@link JmDailyCheckInStatus}，最终资格由服务端判断。
+     *
+     * @param userId  当前登录用户的 uid
+     * @param dailyId 签到活动 ID
+     * @param date    补签日期，按日历日期直接提交，不作时区转换
+     * @return 补签回执，未提供奖励数值时金币和经验为 null
+     * @throws ResponseException 额度不足、重复签到或无法确认补签成功
+     */
+    JmDailyCheckInResult doMakeupCheckin(String userId, int dailyId, LocalDate date);
 
     /**
      * 获取签到选项列表

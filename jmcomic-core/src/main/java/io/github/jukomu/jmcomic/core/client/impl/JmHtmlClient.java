@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.CookieManager;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -209,7 +210,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(url.build());
         JmFavoritePage jmFavoritePage = HtmlParser.parseFavoritePage(jmHtmlResponse.requireHtml(), page);
-        cacheJmFavoritePage(jmFavoritePage);
+        cacheJmFavoritePage(query, jmFavoritePage);
         return jmFavoritePage;
     }
 
@@ -424,6 +425,16 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
         JmHtmlResponse response = executePostRequest(url, body);
         return HtmlParser.parseAlbumCommentsAjax(response.getHtml(), albumId);
+    }
+
+    @Override
+    public void deleteComment(String commentId) {
+        throw new UnsupportedOperationException("Deleting comments via HTML client is not currently supported. Use JmApiClient instead.");
+    }
+
+    @Override
+    public void deleteComment(JmComment comment) {
+        throw new UnsupportedOperationException("Deleting comments via HTML client is not currently supported. Use JmApiClient instead.");
     }
 
     @Override
@@ -658,6 +669,16 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     @Override
+    public JmTagBlockStatus getTagsBlock() {
+        throw new UnsupportedOperationException("Getting blocked tags via HTML client is not currently supported. Use JmApiClient instead.");
+    }
+
+    @Override
+    public void setBlockedTags(List<String> tags) {
+        throw new UnsupportedOperationException("Setting blocked tags via HTML client is not currently supported. Use JmApiClient instead.");
+    }
+
+    @Override
     public JmCategoryList getCategoriesList() {
         throw new UnsupportedOperationException("Get categories list via HTML client is not currently supported. Use JmApiClient instead.");
     }
@@ -832,6 +853,11 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     @Override
+    public JmDailyCheckInResult doMakeupCheckin(String userId, int dailyId, LocalDate date) {
+        throw new UnsupportedOperationException("Makeup checkin via HTML client is not currently supported. Use JmApiClient instead.");
+    }
+
+    @Override
     public List getDailyCheckInOptions(String userId) {
         throw new UnsupportedOperationException("Get daily checkin options via HTML client is not currently supported. Use JmApiClient instead.");
     }
@@ -847,7 +873,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     @Override
-    public JmWeeklyPicksDetail getWeeklyPicksDetail(String categoryId) {
+    public JmWeeklyPicksDetail getWeeklyPicksDetail(String categoryId, String type, int page) {
         throw new UnsupportedOperationException("Get weekly picks detail via HTML client is not currently supported. Use JmApiClient instead.");
     }
 

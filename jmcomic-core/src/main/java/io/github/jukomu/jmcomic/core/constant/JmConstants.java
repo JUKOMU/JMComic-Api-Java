@@ -49,6 +49,7 @@ public final class JmConstants {
     public static final String API_FILTER = "filter";
     public static final String API_LOGIN = "login";
     public static final String API_COMMENT = "comment";
+    public static final String API_COMMENT_DELETE = "comment_delete";
 
     // == API 端点路径 (核心交互) ==
     public static final String API_FORUM = "forum";
@@ -73,6 +74,7 @@ public final class JmConstants {
     public static final String API_COMIC_SER_MORE_LIST = "serialization";
     public static final String API_TAGS_FAVORITE = "tags_favorite";
     public static final String API_TAGS_FAVORITE_UPDATE = "tags_favorite_update";
+    public static final String API_TAG_BLOCK = "tag_block";
     public static final String API_CATEGORIES_LIST = "categories";
 
     // == 小说 API 端点路径 ==

@@ -60,6 +60,8 @@ new SearchQuery.Builder()
         .build();
 ```
 
+移动端搜索可通过 `.year(2025).month(1)` 指定年月，使用 `.orderBy(OrderBy.OLDEST)` 按最旧优先排序。月份取 1 至 12。仅指定年份可查询全年，按月筛选时建议同时提供年份。客户端会独立提交年月参数并保留 `TimeOption`，服务端可能忽略单独的月份或旧时间范围。年月参数仅用于 `search()`。
+
 ## 分类排行
 
 ```java

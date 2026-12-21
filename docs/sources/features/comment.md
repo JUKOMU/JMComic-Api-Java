@@ -44,6 +44,10 @@ JmComment reply = client.replyToComment(
 );
 ```
 
+## 删除评论
+
+移动端可调用 `client.deleteComment(target)`，其中 `target` 是评论列表或回复列表中选中的 `JmComment`。也可直接传入目标自身的 CID 字符串。删除回复时使用回复的 CID，传入父评论的 CID 将指向父评论。请先核对目标及其归属，删除权限由服务端校验。
+
 ## 博客评论
 
 ```java

@@ -466,7 +466,7 @@ List<JmAlbumMeta> random = client.getRandomRecommend();
 
 // 每周必看
 JmWeeklyPicksList picks = client.getWeeklyPicksList();
-JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail(categoryId);
+JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail(categoryId, "manga", 1);
 
 // 连载追踪
 JmTrackingPage tracking = client.getAlbumTrackingList(1);

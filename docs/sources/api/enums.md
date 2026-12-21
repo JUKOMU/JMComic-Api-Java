@@ -42,6 +42,14 @@
 | `MOST_VIEWED` | 最多观看 |
 | `MOST_IMAGES` | 图片最多 |
 | `MOST_LIKED` | 最多喜欢 |
+| `OLDEST` | 最旧优先，仅用于移动端搜索 |
+
+## FavoriteOrderBy
+
+| 值 | 移动端收藏排序 |
+|----|------|
+| `FAVORITE_TIME` | 按收藏时间倒序，默认值 |
+| `UPDATE_TIME` | 按漫画更新时间倒序 |
 
 ## ForumMode
 

@@ -31,6 +31,7 @@ import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -411,16 +412,21 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
     @Override
     public JmSearchPage search(SearchQuery query) {
-        HttpUrl url = newHttpUrlBuilder()
+        HttpUrl.Builder url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_SEARCH)
                 .addQueryParameter("main_tag", String.valueOf(query.getMainTag().getValue()))
                 .addQueryParameter("search_query", query.getSearchQuery())
                 .addQueryParameter("page", String.valueOf(query.getPage()))
                 .addQueryParameter("o", query.getOrderBy().getValue())
-                .addQueryParameter("t", query.getTimeOption().getValue())
-                .build();
+                .addQueryParameter("t", query.getTimeOption().getValue());
+        if (query.getYear() != null) {
+            url.addQueryParameter("y", query.getYear().toString());
+        }
+        if (query.getMonth() != null) {
+            url.addQueryParameter("m", query.getMonth().toString());
+        }
 
-        JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
+        JmApiResponse jmApiResponse = executeGetRequest(url.build(), JmConstants.APP_TOKEN_SECRET);
         return ApiParser.parseSearchPage(jmApiResponse.getDecodedData(), query.getPage());
 
     }
@@ -441,14 +447,15 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         int page = query.getPage();
         HttpUrl.Builder url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_FAVORITE)
-                .addQueryParameter("page", String.valueOf(page));
+                .addQueryParameter("page", String.valueOf(page))
+                .addQueryParameter("o", query.getOrderBy().getValue());
         if (folderId != 0) {
             url.addQueryParameter("folder_id", String.valueOf(folderId));
         }
 
         JmApiResponse jmApiResponse = executeGetRequest(url.build(), JmConstants.APP_TOKEN_SECRET);
         JmFavoritePage jmFavoritePage = ApiParser.parseFavoritePage(jmApiResponse.getDecodedData(), query);
-        cacheJmFavoritePage(jmFavoritePage);
+        cacheJmFavoritePage(query, jmFavoritePage);
         return jmFavoritePage;
     }
 
@@ -946,6 +953,36 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     @Override
+    public void deleteComment(String commentId) {
+        deleteComment(commentId, null, null, null);
+    }
+
+    @Override
+    public void deleteComment(JmComment comment) {
+        Objects.requireNonNull(comment, "请指定待删除的评论");
+        deleteComment(comment.commentId(), comment.aid(), comment.bid(), comment.nid());
+    }
+
+    /**
+     * 删除目标 CID 对应的评论或回复，只附带已知的关联对象。
+     */
+    private void deleteComment(String commentId, String aid, String bid, String nid) {
+        if (StringUtils.isBlank(commentId)) {
+            throw new IllegalArgumentException("评论 ID 不能为空");
+        }
+        FormBody.Builder form = new FormBody.Builder().add("comment_id", commentId);
+        if (StringUtils.isNotBlank(aid)) form.add("aid", aid);
+        if (StringUtils.isNotBlank(bid)) form.add("bid", bid);
+        if (StringUtils.isNotBlank(nid)) form.add("nid", nid);
+        HttpUrl url = newHttpUrlBuilder().addPathSegment(JmConstants.API_COMMENT_DELETE).build();
+        JsonObject data = ApiParser.parseActionData(executePostRequest(url, form.build()).getDecodedData(), "删除评论");
+        // 删除评论必须收到明确的成功状态，不能只依赖外层响应码。
+        if (!data.has("status") || data.get("status").isJsonNull()) {
+            throw new ResponseException("无法确认删除评论成功");
+        }
+    }
+
+    @Override
     @Deprecated
     public JmVoteResult voteComment(String commentId, VoteType voteType) {
         HttpUrl url = newHttpUrlBuilder()
@@ -1350,6 +1387,39 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     @Override
     public void removeFavoriteTags(List<String> tags) {
         updateFavoriteTags("remove", tags);
+    }
+
+    @Override
+    public JmTagBlockStatus getTagsBlock() {
+        HttpUrl url = newHttpUrlBuilder()
+                .addPathSegment(JmConstants.API_TAG_BLOCK)
+                .addQueryParameter("action", "form")
+                .build();
+        return ApiParser.parseTagBlockStatus(executeGetRequest(url, JmConstants.APP_TOKEN_SECRET).getDecodedData());
+    }
+
+    @Override
+    public void setBlockedTags(List<String> tags) {
+        if (tags == null) {
+            throw new IllegalArgumentException("请提供完整的屏蔽标签列表");
+        }
+        // 完整提交选择，不能通过过滤无效项把错误输入变成清空请求。
+        JsonArray selection = new JsonArray();
+        for (String tag : tags) {
+            if (StringUtils.isBlank(tag)) {
+                throw new IllegalArgumentException("屏蔽标签不能为空");
+            }
+            selection.add(tag);
+        }
+        JsonObject payload = new JsonObject();
+        payload.add("tags", selection);
+        HttpUrl url = newHttpUrlBuilder().addPathSegment(JmConstants.API_TAG_BLOCK).build();
+        RequestBody body = RequestBody.create(payload.toString(), MediaType.get("application/json"));
+        JsonObject data = ApiParser.parseActionData(executePostRequest(url, body).getDecodedData(), "保存标签屏蔽设置");
+        // 保存屏蔽设置必须收到明确的成功状态，不能只依赖外层响应码。
+        if (!data.has("status") || data.get("status").isJsonNull()) {
+            throw new ResponseException("无法确认保存标签屏蔽设置成功");
+        }
     }
 
     /**
@@ -1942,16 +2012,33 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
     @Override
     public JmDailyCheckInResult doDailyCheckin(String userId, int dailyId) {
+        return submitCheckin(userId, dailyId, null);
+    }
+
+    @Override
+    public JmDailyCheckInResult doMakeupCheckin(String userId, int dailyId, LocalDate date) {
+        Objects.requireNonNull(date, "请指定补签日期");
+        if (date.getYear() < 1 || date.getYear() > 9999) {
+            throw new IllegalArgumentException("补签日期的年份必须在 1 至 9999 之间");
+        }
+        return submitCheckin(userId, dailyId, date);
+    }
+
+    /**
+     * 今日签到省略 date，补签使用完整的 ISO 日历日期。
+     */
+    private JmDailyCheckInResult submitCheckin(String userId, int dailyId, LocalDate date) {
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_DAILY_CHECK)
                 .build();
 
-        FormBody formBody = new FormBody.Builder()
+        FormBody.Builder form = new FormBody.Builder()
                 .add("user_id", userId)
-                .add("daily_id", String.valueOf(dailyId))
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
+                .add("daily_id", String.valueOf(dailyId));
+        if (date != null) {
+            form.add("date", date.toString());
+        }
+        JmApiResponse jmApiResponse = executePostRequest(url, form.build());
         return ApiParser.parseDailyCheckInResult(jmApiResponse.getDecodedData());
     }
 
@@ -2004,14 +2091,20 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     @Override
-    public JmWeeklyPicksDetail getWeeklyPicksDetail(String categoryId) {
+    public JmWeeklyPicksDetail getWeeklyPicksDetail(String categoryId, String type, int page) {
+        Objects.requireNonNull(categoryId, "请指定期数 ID 或使用空字符串获取最新一期");
+        if (StringUtils.isBlank(type) || page < 1) {
+            throw new IllegalArgumentException("每周必看的分栏不能为空，页码必须从 1 开始");
+        }
         HttpUrl url = newHttpUrlBuilder()
                 .addEncodedPathSegments(JmConstants.API_WEEK_FILTER_LIST)
                 .addQueryParameter("id", categoryId)
+                .addQueryParameter("type", type)
+                .addQueryParameter("page", String.valueOf(page))
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
-        return ApiParser.parseWeeklyDetail(jmApiResponse.getDecodedData());
+        return ApiParser.parseWeeklyDetail(jmApiResponse.getDecodedData(), page);
     }
 
     // == 辅助方法 ==

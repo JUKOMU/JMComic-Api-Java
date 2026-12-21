@@ -7,12 +7,15 @@ JmFavoritePage favPage = client.getFavorites(
         new FavoriteQuery.Builder()
                 .folderId(0)   // 文件夹ID
                 .page(1)       // 页码
+                .orderBy(FavoriteOrderBy.UPDATE_TIME) // 移动端按漫画更新时间倒序
                 .build());
 
 System.out.println("总数: " + favPage.getTotalItems());
 favPage.getContent().forEach(meta ->
         System.out.printf("[%s] %s%n", meta.id(), meta.title()));
 ```
+
+移动端默认按收藏时间倒序（`FavoriteOrderBy.FAVORITE_TIME`）。使用 `JmApiClient.getFavorites(query, true)` 时，缓存按收藏夹、页码和排序分别读取。
 
 ## 切换收藏状态
 
@@ -52,3 +55,9 @@ client.addFavoriteTags(List.of("标签1", "标签2"));
 // 删除标签
 client.removeFavoriteTags(List.of("标签1"));
 ```
+
+## 标签屏蔽
+
+移动端通过 `JmTagBlockStatus status = client.getTagsBlock()` 获取独立于收藏的屏蔽设置。`status.tagList()` 给出可选标签和屏蔽标记，`status.savedTags()` 保留完整的已保存选择。编辑前可检查 `status.canEdit()`、`status.lockReason()` 和 `status.nextEditableAt()`。
+
+调用 `client.setBlockedTags(tags)` 会用传入的完整列表覆盖原有选择，空列表表示清空。保存可能触发冷却，提交前可查看 `status.confirmNextPreview()`。若无法确认写入结果，应重新读取设置核对，避免重复提交。

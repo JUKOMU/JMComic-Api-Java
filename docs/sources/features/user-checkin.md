@@ -42,6 +42,10 @@ JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyI
 
 服务端更新签到记录和进度可能有延迟。方法直接返回回执，不等待或轮询状态。成功后立即查询仍可能看到旧记录，请勿据此重复签到。
 
+### 指定日期补签
+
+移动端使用 `client.doMakeupCheckin(user.getUid(), status.dailyId(), date)`，其中 `date` 为 `java.time.LocalDate`，指定要补签的完整日历日期。提交前可检查补签额度及签到记录，服务端决定该日期能否补签。成功时返回 `JmDailyCheckInResult`，回执未提供的奖励数值为 `null`。
+
 ### 状态字段
 
 | 字段 | 含义 |
