@@ -1,6 +1,9 @@
 package io.github.jukomu.jmcomic.core.net.model;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import io.github.jukomu.jmcomic.api.exception.JmComicException;
 import io.github.jukomu.jmcomic.api.exception.ResourceNotFoundException;
 import io.github.jukomu.jmcomic.api.exception.ResponseException;
@@ -8,6 +11,7 @@ import io.github.jukomu.jmcomic.core.constant.JmConstants;
 import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool;
 import okhttp3.Response;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -46,14 +50,16 @@ public class JmApiResponse extends JmResponse {
             return false;
         }
         // 检查API返回的code字段
-        Object code = getJson().get("code");
+        Map<String, Object> fields = getJson();
+        if (fields == null) return false;
+        Object code = fields.get("code");
         return code instanceof Number && ((Number) code).intValue() == 200;
     }
 
     /**
      * 判断服务端是否在业务错误消息中明确要求登录。
      *
-     * @return 失败响应的消息字段含有会员登录提示时返回 true
+     * @return 业务错误明确要求登录，或 401 响应包含已知的鉴权失败结构时返回 true
      */
     public boolean isLoginRequired() {
         Map<String, Object> fields;
@@ -63,8 +69,39 @@ public class JmApiResponse extends JmResponse {
             // 网关可能返回 HTML，交由调用方传播原 HTTP 错误。
             return false;
         }
-        if (fields == null || fields.get("code") instanceof Number code && code.intValue() == 200) return false;
-        return isLoginMessage(fields.get("msg")) || isLoginMessage(fields.get("errorMsg"));
+        if (fields == null) return false;
+        boolean successCode = fields.get("code") instanceof Number code && code.intValue() == 200;
+        if (!successCode && (isLoginMessage(fields.get("msg")) || isLoginMessage(fields.get("errorMsg")))) return true;
+        if (getHttpCode() != 401 && !(fields.get("code") instanceof Number code && code.doubleValue() == 401)) {
+            return false;
+        }
+        Object data = fields.get("data");
+        if (data instanceof List<?> list && list.isEmpty()) {
+            return "Authentication fail.".equals(fields.get("errorMsg"));
+        }
+        if (!(data instanceof String encoded) || encoded.isEmpty()) return false;
+        try {
+            JsonElement decoded = JsonParser.parseString(getDecodedData());
+            if (!decoded.isJsonObject()) return false;
+            JsonObject error = decoded.getAsJsonObject();
+            if ("auth_fail".equals(stringField(error, "type"))) return true;
+            if (!"fail".equals(stringField(error, "status"))) return false;
+            String message = stringField(error, "msg");
+            return message.contains("請先登入") || message.contains("请先登入") || message.contains("请先登录")
+                    || message.contains("尚未登入") || message.contains("尚未登录");
+        } catch (JmComicException | JsonParseException e) {
+            // 无法解密或解析的错误正文不能作为重放依据，保留原始请求错误。
+            return false;
+        }
+    }
+
+    /**
+     * 只读取错误对象的顶层字符串，避免把嵌套业务数据当作登录提示。
+     */
+    private static String stringField(JsonObject error, String key) {
+        JsonElement value = error.get(key);
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                ? value.getAsString() : "";
     }
 
     private static boolean isLoginMessage(Object value) {
