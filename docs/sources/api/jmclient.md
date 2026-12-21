@@ -99,8 +99,8 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getDailyCheckInStatus(String)` | `JmDailyCheckInStatus` | 签到状态 |
 | `doDailyCheckin(String, int)` | `JmDailyCheckInResult` | 使用活动 ID 签到，返回原始消息和奖励 |
 | `doMakeupCheckin(String, int, LocalDate)` | `JmDailyCheckInResult` | 使用用户 ID、活动 ID 和指定日期补签 |
-| `getDailyCheckInOptions(String)` | `List` | 签到选项 |
-| `filterDailyCheckInList(String)` | `List` | 签到历史 |
+| `getDailyCheckInOptions(String)` | `List<JmDailyCheckInOption>` | 获取签到历史的年份选项 |
+| `filterDailyCheckInList(String)` | `List<JmDailyCheckInMonth>` | 按选项标题获取该年份的签到月份 |
 
 ## 其他
 

@@ -515,19 +515,23 @@ public interface JmClient {
     JmDailyCheckInResult doMakeupCheckin(String userId, int dailyId, LocalDate date);
 
     /**
-     * 获取签到选项列表
-     * 返回 List，每个元素为包含 title 等字段的 Map 对象，格式如 {"title":"2024"}
+     * 获取签到历史可筛选的年份。
      *
-     * @param userId 用户ID
-     * @return 签到选项列表（原始JSON List）
+     * @param userId 当前登录用户的 uid
+     * @return 按服务端顺序排列的年份选项，标题可传给 {@link #filterDailyCheckInList(String)}
+     * @throws ResponseException      服务端返回业务错误
+     * @throws ParseResponseException 响应数据缺失或选项格式异常
      */
-    List getDailyCheckInOptions(String userId);
+    List<JmDailyCheckInOption> getDailyCheckInOptions(String userId);
 
     /**
-     * 筛选签到列表
+     * 按年份筛选签到历史中的月份。
      *
-     * @param filter 筛选条件字符串（如年份 "2025"、"2024"，由 getDailyCheckInOptions 返回的 title 值）
-     * @return 签到月份列表，每个元素为包含 id/year/month/img 字段的 Map
+     * @param filter 年份选项的 {@link JmDailyCheckInOption#title()}，例如 "2025"
+     * @return 按服务端顺序排列的月份条目
+     * @throws IllegalArgumentException 筛选条件为 null 或空白
+     * @throws ResponseException        服务端返回业务错误
+     * @throws ParseResponseException   响应数据缺失或月份条目格式异常
      */
-    List filterDailyCheckInList(String filter);
+    List<JmDailyCheckInMonth> filterDailyCheckInList(String filter);
 }

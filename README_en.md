@@ -406,8 +406,11 @@ JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
 
 // Check-in history
-List options = client.getDailyCheckInOptions(user.getUid());
-List records = client.filterDailyCheckInList("2025");
+List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
+if (!options.isEmpty()) {
+    List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(options.get(0).title());
+    months.forEach(item -> System.out.println(item.year() + "-" + item.month()));
+}
 ```
 
 `result.msg()` preserves the original check-in receipt. `coin()` and `exp()` return the coins and experience awarded, or `null` if the receipt omits the amounts. Records and progress may take time to update. Avoid resubmitting a successful check-in based on an immediate status query.

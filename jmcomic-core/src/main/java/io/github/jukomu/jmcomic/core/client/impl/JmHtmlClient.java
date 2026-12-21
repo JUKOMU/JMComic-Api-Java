@@ -858,12 +858,12 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     @Override
-    public List getDailyCheckInOptions(String userId) {
+    public List<JmDailyCheckInOption> getDailyCheckInOptions(String userId) {
         throw new UnsupportedOperationException("Get daily checkin options via HTML client is not currently supported. Use JmApiClient instead.");
     }
 
     @Override
-    public List filterDailyCheckInList(String filter) {
+    public List<JmDailyCheckInMonth> filterDailyCheckInList(String filter) {
         throw new UnsupportedOperationException("Filter daily checkin list via HTML client is not currently supported. Use JmApiClient instead.");
     }
 

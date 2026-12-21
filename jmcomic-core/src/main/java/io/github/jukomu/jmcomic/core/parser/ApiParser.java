@@ -2335,6 +2335,54 @@ public final class ApiParser {
                 parseDailyInteger(reward.group(2), "EXP"));
     }
 
+    /**
+     * 解析签到历史的年份选项，保留用于后续筛选的标题原文及顺序。
+     */
+    public static List<JmDailyCheckInOption> parseDailyCheckInOptions(String json) {
+        JsonObject root = parseActionData(json, "获取签到年份选项");
+        JsonElement list = root.get("list");
+        if (list == null || !list.isJsonArray()) {
+            throw new ParseResponseException("签到年份选项缺少有效的 list");
+        }
+        List<JmDailyCheckInOption> options = new ArrayList<>();
+        for (JsonElement item : list.getAsJsonArray()) {
+            if (!item.isJsonObject()) {
+                throw new ParseResponseException("签到年份选项格式异常");
+            }
+            options.add(new JmDailyCheckInOption(requiredDailyString(item.getAsJsonObject(), "title")));
+        }
+        return options;
+    }
+
+    /**
+     * 解析签到月份列表，图片字段缺失或为 null 时保留空值。
+     */
+    public static List<JmDailyCheckInMonth> parseDailyCheckInMonths(String json) {
+        JsonObject root = parseActionData(json, "获取签到月份列表");
+        JsonElement list = root.get("list");
+        if (list == null || !list.isJsonArray()) {
+            throw new ParseResponseException("签到月份列表缺少有效的 list");
+        }
+        List<JmDailyCheckInMonth> months = new ArrayList<>();
+        for (JsonElement item : list.getAsJsonArray()) {
+            if (!item.isJsonObject()) {
+                throw new ParseResponseException("签到月份条目格式异常");
+            }
+            JsonObject month = item.getAsJsonObject();
+            JsonElement img = month.get("img");
+            String image = null;
+            if (img != null && !img.isJsonNull()) {
+                if (!img.isJsonPrimitive() || !img.getAsJsonPrimitive().isString()) {
+                    throw new ParseResponseException("签到月份条目的 img 必须是字符串或 null");
+                }
+                image = img.getAsString();
+            }
+            months.add(new JmDailyCheckInMonth(requiredDailyString(month, "id"),
+                    requiredDailyString(month, "year"), requiredDailyString(month, "month"), image));
+        }
+        return months;
+    }
+
     private static String requiredDailyString(JsonObject obj, String field) {
         JsonElement value = obj.get(field);
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()

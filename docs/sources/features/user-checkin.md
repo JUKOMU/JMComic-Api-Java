@@ -66,9 +66,17 @@ JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyI
 ## 签到历史
 
 ```java
-// 获取可筛选的年份选项
-List options = client.getDailyCheckInOptions(user.getUid());
-
-// 按年份筛选签到记录
-List records = client.filterDailyCheckInList("2025");
+List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
+if (!options.isEmpty()) {
+    // 以服务端返回的第一个年份为例
+    String year = options.get(0).title();
+    List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(year);
+    for (JmDailyCheckInMonth item : months) {
+        System.out.printf("%s 年 %s 月（ID %s）%n", item.year(), item.month(), item.id());
+    }
+}
 ```
+
+两个列表均保留服务端顺序。月份条目的 `id`、`year`、`month` 保留字符串原文，`img` 未提供时为 `null`。旧代码若按 `Map` 读取元素，升级后请改用模型访问器，例如 `option.title()` 或 `option.getTitle()`。
+
+筛选条件为 `null` 或空白时抛出 `IllegalArgumentException`。仅服务端明确返回 `list: []` 时得到空列表。业务错误抛出 `ResponseException`，缺少响应数据或列表结构异常时抛出 `ParseResponseException`，解码异常会向调用方传递。

@@ -2043,39 +2043,35 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     @Override
-    public List getDailyCheckInOptions(String userId) {
+    public List<JmDailyCheckInOption> getDailyCheckInOptions(String userId) {
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_DAILY_LIST)
                 .addQueryParameter("user_id", userId)
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
-        try {
-            // API返回格式: {"list": [{"title":"2024"},{"title":"2025"},...]}
-            Map<String, Object> resultMap = JsonUtils.fromJson(jmApiResponse.getDecodedData(), Map.class);
-            return (List) resultMap.getOrDefault("list", List.of());
-        } catch (JmComicException e) {
-            logger.warn("Failed to decrypt daily checkin options response, returning empty list", e);
-            return List.of();
+        if (jmApiResponse.getJson().get("data") == null) {
+            throw new ParseResponseException("签到年份选项响应缺少 data");
         }
+        return ApiParser.parseDailyCheckInOptions(jmApiResponse.getDecodedData());
     }
 
     @Override
-    public List filterDailyCheckInList(String filter) {
+    public List<JmDailyCheckInMonth> filterDailyCheckInList(String filter) {
+        if (StringUtils.isBlank(filter)) {
+            throw new IllegalArgumentException("签到年份筛选条件不能为空");
+        }
         HttpUrl url = newHttpUrlBuilder()
                 .addEncodedPathSegments(JmConstants.API_DAILY_LIST_FILTER)
                 .build();
 
-        FormBody.Builder formBuilder = new FormBody.Builder();
-        formBuilder.add("data", filter != null ? filter : "");
-
-        try {
-            JmApiResponse jmApiResponse = executePostRequest(url, formBuilder.build());
-            JsonObject jsonObject = JsonParser.parseString(jmApiResponse.getDecodedData()).getAsJsonObject();
-            return JsonUtils.fromJson(jsonObject.getAsJsonArray("list").toString(), List.class);
-        } catch (JsonSyntaxException | JsonIOException e) {
-            throw new ParseResponseException("Failed to filter daily checkin list", e);
+        FormBody form = new FormBody.Builder().add("data", filter).build();
+        JmApiResponse jmApiResponse = executePostRequest(url, form);
+        // 未登录和年份无匹配时都可能返回 data=null，不能据此认定历史为空或会话失效。
+        if (jmApiResponse.getJson().get("data") == null) {
+            throw new ParseResponseException("签到月份列表响应缺少 data");
         }
+        return ApiParser.parseDailyCheckInMonths(jmApiResponse.getDecodedData());
     }
 
     // == 每周必看系统实现 ==

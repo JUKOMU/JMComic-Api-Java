@@ -51,6 +51,8 @@
 | `JmDailyCheckInStatus` | 当前签到活动、进度、分组记录及补签信息 |
 | `JmDailyCheckInRecordItem` | 活动内单日的日号、签到状态和奖励日标记 |
 | `JmDailyCheckInResult` | 签到成功回执，包含原始消息及可空的金币和经验值 |
+| `JmDailyCheckInOption` | 签到历史的年份选项，`title` 用于筛选月份 |
+| `JmDailyCheckInMonth` | 签到月份条目，包含 `id`、`year`、`month` 和可空的 `img`，字段类型均为字符串 |
 
 ## 小说
 

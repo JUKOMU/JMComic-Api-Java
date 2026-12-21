@@ -411,8 +411,11 @@ JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
 
 // 签到历史筛选
-List options = client.getDailyCheckInOptions(user.getUid());
-List records = client.filterDailyCheckInList("2025");
+List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
+if (!options.isEmpty()) {
+    List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(options.get(0).title());
+    months.forEach(item -> System.out.println(item.year() + " 年 " + item.month() + " 月"));
+}
 ```
 
 签到成功后，`result.msg()` 保留原始回执，`coin()` 和 `exp()` 分别返回本次获得的金币和经验，未提供时为 `null`。签到记录和进度可能延迟更新，请勿因立即查询仍显示未签而重复提交。
