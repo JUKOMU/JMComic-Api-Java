@@ -393,17 +393,24 @@ client.removeFavoriteTags(List.of("tag1"));
 
 ### User & Daily Check-in
 
+The HTML client uses the current cookie session for profile reads, check-in status and daily check-in. It ignores the user ID, which may be `null` after HTML login. Profile updates, make-up check-ins and check-in history require the API client.
+
 ```java
 // Login
 JmUserInfo user = client.login("username", "password");
 
-// View / edit profile
+// View profile
 JmUserProfile profile = client.getUserProfile(user.getUid());
-client.editUserProfile(user.getUid(), Map.of("nickname", "new_nick"));
 
 // Daily check-in
 JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
+```
+
+The following operations require the API client.
+
+```java
+client.editUserProfile(user.getUid(), Map.of("nickname", "new_nick"));
 
 // Check-in history
 List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
@@ -459,15 +466,22 @@ JmCreatorWorkDetail workDetail = client.getCreatorWorkDetail("workId");
 // Latest updates
 JmSearchPage latest = client.getLatest(1);
 
-// Random recommendations
-List<JmAlbumMeta> random = client.getRandomRecommend();
+// HTML search uses the selected year and optional month in place of the time range.
+JmSearchPage monthly = client.search(new SearchQuery.Builder().text("東方").year(2025).month(1).build());
+JmSearchPage serialization = client.getSerialization(1); // HTML returns all completed series on page 1.
 
-// Weekly picks
+// Use an empty ID for the latest issue.
 JmWeeklyPicksList picks = client.getWeeklyPicksList();
-JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail(categoryId, "manga", 1);
+JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail("", "manga", 1);
 
-// Serial tracking
+// Read the tracking list after login.
 JmTrackingPage tracking = client.getAlbumTrackingList(1);
+```
+
+The following example uses the API client.
+
+```java
+List<JmAlbumMeta> random = client.getRandomRecommend();
 client.setAlbumSertracking("albumId");
 boolean isTracking = client.getAlbumSertracking("albumId");
 

@@ -80,4 +80,15 @@ public class JmHtmlResponse extends JmResponse {
         }
         return html;
     }
+
+    /**
+     * 受保护的页面和 AJAX 请求可能跟随跳转后得到 HTTP 200 的登录页。
+     */
+    public String requireAccountContent() {
+        String path = rawResponse.request().url().encodedPath();
+        if ("/login".equals(path) || "/login/".equals(path)) {
+            throw new ResponseException("请先登录网页端");
+        }
+        return requireHtml();
+    }
 }

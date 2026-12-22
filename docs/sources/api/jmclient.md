@@ -29,7 +29,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getAlbum(String albumId)` | `JmAlbum` | 获取本子详情 |
 | `getComicRead(String comicId)` | `JmAlbum` | 获取阅读数据（含图片列表） |
 | `getPhoto(String photoId)` | `JmPhoto` | 获取章节详情 |
-| `search(SearchQuery query)` | `JmSearchPage` | 搜索本子 |
+| `search(SearchQuery query)` | `JmSearchPage` | 搜索本子，网页端指定年份后按年月筛选，忽略旧时间范围 |
 | `getCategories(SearchQuery query)` | `JmSearchPage` | 获取分类排行 |
 | `getCategoriesList()` | `JmCategoryList` | 获取分类列表 |
 | `fetchImageBytes(JmImage image)` | `byte[]` | 获取图片二进制数据 |
@@ -41,8 +41,8 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 |------|----------|------|
 | `login(String, String)` | `JmUserInfo` | 登录 |
 | `logout()` | `void` | 登出 |
-| `getUserProfile(String uid)` | `JmUserProfile` | 获取用户资料 |
-| `editUserProfile(String uid, Map)` | `JmUserProfile` | 编辑用户资料 |
+| `getUserProfile(String uid)` | `JmUserProfile` | 获取用户资料，网页端忽略 UID，只读取当前登录用户 |
+| `editUserProfile(String uid, Map)` | `JmUserProfile` | 编辑用户资料，仅移动端 |
 
 ## 评论
 
@@ -78,8 +78,8 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getRandomRecommend()` | `List<JmAlbumMeta>` | 随机推荐 |
 | `getPromote()` | `Map` | 首页推广 |
 | `getWeeklyPicksList()` | `JmWeeklyPicksList` | 每周必看列表 |
-| `getWeeklyPicksDetail(String, String, int)` | `JmWeeklyPicksDetail` | 按期数 ID、分栏 ID 和页码查询每周必看 |
-| `getSerialization(int page)` | `JmSearchPage` | 连载系列 |
+| `getWeeklyPicksDetail(String, String, int)` | `JmWeeklyPicksDetail` | 按期数 ID、分栏 ID 和页码查询，空字符串表示最新一期，保留服务端重复返回的条目 |
+| `getSerialization(int page)` | `JmSearchPage` | 已完结的全部类型连载，网页端仅第一页有数据 |
 
 ## 通知与追踪
 
@@ -88,11 +88,13 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getNotifications()` | `JmNotificationPage` | 通知列表 |
 | `markNotification(String, int)` | `void` | 标记通知 |
 | `getUnreadCount()` | `Map` | 未读数量 |
-| `getAlbumTrackingList(int)` | `JmTrackingPage` | 追踪列表 |
-| `getAlbumSertracking(String)` | `boolean` | 查询追踪状态 |
-| `setAlbumSertracking(String)` | `void` | 设置追踪 |
+| `getAlbumTrackingList(int)` | `JmTrackingPage` | 追踪列表，网页端需先登录获取用户名 |
+| `getAlbumSertracking(String)` | `boolean` | 查询追踪状态，仅移动端 |
+| `setAlbumSertracking(String)` | `void` | 设置追踪，仅移动端 |
 
 ## 签到
+
+网页端支持签到状态和今日签到，用户 ID 参数可为 `null`，实际操作当前 Cookie 会话。补签和历史筛选仅移动端支持。
 
 | 方法 | 返回类型 | 说明 |
 |------|----------|------|

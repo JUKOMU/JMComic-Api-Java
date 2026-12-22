@@ -398,17 +398,24 @@ client.removeFavoriteTags(List.of("标签1"));
 
 ### 用户与签到
 
+网页端使用当前 Cookie 会话读取资料、获取签到状态和签到，忽略用户 ID 参数。网页端 `user.getUid()` 可以为 `null`。资料编辑、补签与签到历史仅移动端支持。
+
 ```java
 // 登录
 JmUserInfo user = client.login("username", "password");
 
-// 获取/编辑资料
+// 获取资料
 JmUserProfile profile = client.getUserProfile(user.getUid());
-client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
 
 // 每日签到
 JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
+```
+
+仅移动端支持以下操作。
+
+```java
+client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
 
 // 签到历史筛选
 List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
@@ -464,15 +471,22 @@ JmCreatorWorkDetail workDetail = client.getCreatorWorkDetail("workId");
 // 最新上架
 JmSearchPage latest = client.getLatest(1);
 
-// 随机推荐
-List<JmAlbumMeta> random = client.getRandomRecommend();
+// 网页端指定年份后按年月筛选，省略月份可查全年
+JmSearchPage monthly = client.search(new SearchQuery.Builder().text("東方").year(2025).month(1).build());
+JmSearchPage serialization = client.getSerialization(1); // 网页端一次返回全部已完结作品
 
-// 每周必看
+// 每周必看，空字符串表示最新一期
 JmWeeklyPicksList picks = client.getWeeklyPicksList();
-JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail(categoryId, "manga", 1);
+JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail("", "manga", 1);
 
-// 连载追踪
+// 登录后读取连载追踪
 JmTrackingPage tracking = client.getAlbumTrackingList(1);
+```
+
+以下示例使用移动端客户端。
+
+```java
+List<JmAlbumMeta> random = client.getRandomRecommend();
 client.setAlbumSertracking("albumId");
 boolean isTracking = client.getAlbumSertracking("albumId");
 

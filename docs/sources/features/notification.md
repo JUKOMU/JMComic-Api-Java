@@ -24,13 +24,20 @@ Map unreadCount = client.getUnreadCount();
 
 ## 连载追踪
 
+两端均可读取追更列表。网页端需先调用 `login()` 取得用户名。封面保留原始地址，可能为相对路径，`updateAt` 为空字符串。
+
+网页端保留页面显示的追更总数。空页未显示总数时，`totalCnt()` 返回 `"0"`。有作品却无法读取总数时，客户端抛出 `ParseResponseException`。
+
 ```java
 // 获取追踪列表
 JmTrackingPage tracking = client.getAlbumTrackingList(1);
 tracking.getItem().forEach(item ->
-        System.out.printf("[%s] %s (更新于 %s)%n",
-                item.getId(), item.getName(), item.getUpdateAt()));
+        System.out.printf("[%s] %s%n", item.getId(), item.getName()));
+```
 
+以下追踪状态操作仅移动端支持。
+
+```java
 // 设置追踪
 client.setAlbumSertracking("albumId");
 

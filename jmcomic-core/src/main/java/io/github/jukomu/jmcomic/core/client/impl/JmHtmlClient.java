@@ -14,6 +14,7 @@ import io.github.jukomu.jmcomic.core.net.model.JmHtmlResponse;
 import io.github.jukomu.jmcomic.core.net.provider.JmDomainManager;
 import io.github.jukomu.jmcomic.core.parser.HtmlParser;
 import okhttp3.*;
+import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,10 +22,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.CookieManager;
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Collectors;
 
@@ -154,12 +152,19 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         urlBuilder.addQueryParameter("main_tag", String.valueOf(query.getMainTag().getValue()))
                 .addQueryParameter("search_query", query.getSearchQuery())
                 .addQueryParameter("page", String.valueOf(query.getPage()))
-                .addQueryParameter("o", query.getOrderBy().getValue())
-                .addQueryParameter("t", query.getTimeOption().getValue());
+                .addQueryParameter("o", query.getOrderBy().getValue());
+        if (query.getYear() == null) {
+            urlBuilder.addQueryParameter("t", query.getTimeOption().getValue());
+        } else {
+            // 网页的自订时间与旧时间范围互斥，月份 0 表示全年。
+            urlBuilder.addQueryParameter("t", "c")
+                    .addQueryParameter("y", query.getYear().toString())
+                    .addQueryParameter("mo", query.getMonth() == null ? "0" : query.getMonth().toString());
+        }
 
         String html = executeGetRequest(urlBuilder.build()).requireHtml();
         /*
-         * 搜索条件精确匹配到唯一本子时，禁漫会 302 到详情页而不是返回列表，
+         * 搜索条件精确匹配到唯一本子时，禁漫会重定向到详情页，
          * 这时需把详情页包装成单条结果的 SearchPage。
          */
         if (isAlbumDetailPage(html)) {
@@ -561,7 +566,8 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmUserProfile getUserProfile(String uid) {
-        throw new UnsupportedOperationException("Get user profile via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl url = newHttpUrlBuilder().addPathSegments("user/edit").build();
+        return HtmlParser.parseUserProfile(executeGetRequest(url).requireAccountContent());
     }
 
     @Override
@@ -616,12 +622,11 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     /**
-     * 获取首页推荐栏分类详情（分页）
-     * 目前复用了搜索页的解析逻辑，实际上“每周連載更新”这个页面结构和搜索页有较大区别
+     * 获取首页推荐栏分类详情。连载推广保留推荐链接指定的星期，按连载单页读取。
      *
      * @param category 推荐栏分类
      * @param page     页码（从1开始）
-     * @return
+     * @return 推荐栏中的作品列表
      */
     @Override
     public JmSearchPage getPromoteList(JmPromoteCategory category, int page) {
@@ -642,6 +647,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         for (String name : parsed.queryParameterNames()) {
             urlBuilder.addQueryParameter(name, parsed.queryParameter(name));
         }
+        if ("serialization".equals(parsed.pathSegments().get(0))) {
+            return fetchSerialization(urlBuilder.build(), page);
+        }
         urlBuilder.addQueryParameter("page", String.valueOf(page));
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(urlBuilder.build());
@@ -650,7 +658,25 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmSearchPage getSerialization(int page) {
-        throw new UnsupportedOperationException("Get serialization via HTML client is not currently supported. Use JmApiClient instead.");
+        return fetchSerialization(newHttpUrlBuilder().addPathSegments("serialization/0").build(), page);
+    }
+
+    /**
+     * 读取已完结或按星期筛选的连载列表。网页一次返回全部作品，后续页直接返回空页。
+     *
+     * @param url  包含连载筛选条件的网页地址
+     * @param page 请求页码，从 1 开始
+     * @return 保留请求页码的连载列表
+     * @throws IllegalArgumentException 页码小于 1
+     */
+    private JmSearchPage fetchSerialization(HttpUrl url, int page) {
+        if (page < 1) {
+            throw new IllegalArgumentException("连载列表页码必须从 1 开始");
+        }
+        if (page > 1) {
+            return new JmSearchPage(page, 0, 0, Collections.emptyList());
+        }
+        return HtmlParser.parseSerializationPage(executeGetRequest(url).requireHtml());
     }
 
     @Override
@@ -804,7 +830,15 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmTrackingPage getAlbumTrackingList(int page) {
-        throw new UnsupportedOperationException("Get tracking list via HTML client is not currently supported. Use JmApiClient instead.");
+        if (page < 1) {
+            throw new IllegalArgumentException("追更列表页码必须从 1 开始");
+        }
+        HttpUrl.Builder url = newHttpUrlBuilder().addPathSegment("user")
+                .addPathSegment(getLoggedInUserName()).addPathSegment("tracking");
+        if (page > 1) {
+            url.addQueryParameter("page", String.valueOf(page));
+        }
+        return HtmlParser.parseTrackingPage(executeGetRequest(url.build()).requireAccountContent());
     }
 
     @Override
@@ -844,12 +878,100 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmDailyCheckInStatus getDailyCheckInStatus(String userId) {
-        throw new UnsupportedOperationException("Get daily checkin status via HTML client is not currently supported. Use JmApiClient instead.");
+        DailySession session = new DailySession();
+        HtmlParser.DailyActivity activity = session.currentActivity();
+        return HtmlParser.parseDailyStatus(activity, session.getEvent(activity.id()));
     }
 
     @Override
     public JmDailyCheckInResult doDailyCheckin(String userId, int dailyId) {
-        throw new UnsupportedOperationException("Do daily checkin via HTML client is not currently supported. Use JmApiClient instead.");
+        DailySession session = new DailySession();
+        if (dailyId != session.currentActivity().id()) {
+            throw new ResponseException("签到活动已变更，请重新获取签到状态");
+        }
+        int step = HtmlParser.parseNextDailyStep(session.getEvent(dailyId));
+        return HtmlParser.parseDailyCheckInResult(session.submit(dailyId, step));
+    }
+
+    /**
+     * 一次签到查询或提交使用首页最终响应的源和登录会话。首页允许正常选线和跳转，
+     * 之后的日历及提交请求不能换用另一条线路或另一个账号的 Cookie。
+     */
+    private final class DailySession implements CookieJar {
+        private final CookieJar cookies = httpClient.cookieJar();
+        private final String selectedDomain = getUsedDomain();
+        private final OkHttpClient client = httpClient.newBuilder().cookieJar(this).followSslRedirects(false).build();
+        private HttpUrl origin;
+        private String avs;
+
+        /** 匿名请求也能取得日历，先从首页确认登录状态和活动。 */
+        private HtmlParser.DailyActivity currentActivity() {
+            Request request = getGetRequestBuilder(newHttpUrlBuilder().build()).build();
+            JmHtmlResponse home = executeHtmlRequest(client, request);
+            origin = home.<Response>getRawResponse().request().url();
+            return HtmlParser.parseDailyActivity(home.requireAccountContent());
+        }
+
+        /** 只向提供签到入口的站点查询本次活动的日历和连续签到天数。 */
+        private String getEvent(int dailyId) {
+            HttpUrl url = origin.resolve("/ajax/user_daily_event").newBuilder()
+                    .addQueryParameter("daily_id", String.valueOf(dailyId)).build();
+            String event = executeHtmlRequest(client, getGetRequestBuilder(url).build()).requireAccountContent();
+            // 日历返回前若已换号，既不能展示旧进度，也不能据此提交。
+            loadForRequest(url);
+            return event;
+        }
+
+        /** 按网页约定提交本次签到后的连续天数。 */
+        private String submit(int dailyId, int step) {
+            HttpUrl url = origin.resolve("/ajax/user_daily_sign");
+            RequestBody body = new FormBody.Builder()
+                    .add("daily_id", String.valueOf(dailyId))
+                    .add("oldStep", String.valueOf(step))
+                    .build();
+            return executeHtmlRequest(client, getPostRequestBuilder(url, body).build()).requireAccountContent();
+        }
+
+        /** 每次重试和重定向都按实际目标取 Cookie，核对后直接使用同一份列表。 */
+        @Override
+        public List<Cookie> loadForRequest(HttpUrl url) {
+            synchronized (JmHtmlClient.this) {
+                List<Cookie> current = cookies.loadForRequest(url);
+                // 首页可能经过跳转，只有最后一次实际请求的会话与活动页面对应。
+                if (origin == null) {
+                    avs = sessionId(current);
+                }
+                if (!isCurrent(url, current)) {
+                    throw new ResponseException("网页签到会话或线路已变更，请重新获取签到状态");
+                }
+                return current;
+            }
+        }
+
+        /** 切线或换号后，迟到的响应不能覆盖新会话的 Cookie。 */
+        @Override
+        public void saveFromResponse(HttpUrl url, List<Cookie> updates) {
+            synchronized (JmHtmlClient.this) {
+                if (isCurrent(url, cookies.loadForRequest(url))) {
+                    cookies.saveFromResponse(url, updates);
+                }
+            }
+        }
+
+        /** 校验当前选线及身份，仅首页尚未确定最终访问地址。 */
+        private boolean isCurrent(HttpUrl url, List<Cookie> current) {
+            return !isClientClosing() && Objects.equals(selectedDomain, getUsedDomain())
+                    && (origin == null || JmApiClient.sameOrigin(origin, url))
+                    && Objects.equals(avs, sessionId(current));
+        }
+
+        /** 只比较登录标识，普通站点 Cookie 的更新不影响签到。 */
+        private String sessionId(List<Cookie> values) {
+            for (Cookie cookie : values) {
+                if ("AVS".equals(cookie.name())) return cookie.value();
+            }
+            return null;
+        }
     }
 
     @Override
@@ -869,12 +991,22 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmWeeklyPicksList getWeeklyPicksList() {
-        throw new UnsupportedOperationException("Get weekly picks list via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("week").build();
+        return HtmlParser.parseWeeklyList(executeGetRequest(url).requireHtml());
     }
 
     @Override
     public JmWeeklyPicksDetail getWeeklyPicksDetail(String categoryId, String type, int page) {
-        throw new UnsupportedOperationException("Get weekly picks detail via HTML client is not currently supported. Use JmApiClient instead.");
+        Objects.requireNonNull(categoryId, "请指定期数 ID 或使用空字符串获取最新一期");
+        if (StringUtils.isBlank(type) || page < 1) {
+            throw new IllegalArgumentException("每周必看的分栏不能为空，页码必须从 1 开始");
+        }
+        HttpUrl.Builder url = newHttpUrlBuilder().addPathSegment("week");
+        if (!categoryId.isEmpty()) {
+            url.addPathSegment(categoryId);
+        }
+        url.addQueryParameter("type", type).addQueryParameter("page", String.valueOf(page));
+        return HtmlParser.parseWeeklyDetail(executeGetRequest(url.build()).requireHtml(), page);
     }
 
     // == 辅助方法 ==
@@ -996,14 +1128,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         if (!followRedirect) {
             client = client.newBuilder().followRedirects(false).build();
         }
-        Request request = getGetRequestBuilder(url).build();
-        try (Response response = client.newCall(request).execute()) {
-            JmHtmlResponse jmHtmlResponse = new JmHtmlResponse(response);
-            jmHtmlResponse.requireSuccess();
-            return jmHtmlResponse;
-        } catch (IOException e) {
-            throw new NetworkException("Request failed due to I/O error", e);
-        }
+        return executeHtmlRequest(client, getGetRequestBuilder(url).build());
     }
 
     private JmHtmlResponse executeGetRequest(HttpUrl url) {
@@ -1015,7 +1140,11 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         if (!followRedirect) {
             client = client.newBuilder().followRedirects(false).build();
         }
-        Request request = getPostRequestBuilder(url, requestBody).build();
+        return executeHtmlRequest(client, getPostRequestBuilder(url, requestBody).build());
+    }
+
+    /** 使用指定客户端发送网页请求，在释放底层响应前读取并校验正文。 */
+    private JmHtmlResponse executeHtmlRequest(OkHttpClient client, Request request) {
         try (Response response = client.newCall(request).execute()) {
             JmHtmlResponse jmHtmlResponse = new JmHtmlResponse(response);
             jmHtmlResponse.requireSuccess();
