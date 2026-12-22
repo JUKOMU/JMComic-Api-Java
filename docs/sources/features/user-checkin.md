@@ -41,7 +41,12 @@ JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
 ```
 
-`result.msg()` 保留服务端原始消息。收到 `Jcoin:70 EXP:70` 时，`result.coin()` 和 `result.exp()` 均为 `70`。为兼容旧版，收到“签到成功”时两项奖励均为 `null`。
+`result.msg()` 保留服务端原始消息。两端的签到成功回执格式不同。
+
+- 移动端收到 `Jcoin:70 EXP:70` 时，`result.coin()` 和 `result.exp()` 均为 `70`。
+- 网页端要求消息以明确的签到成功提示开头。例如，收到 `签到成功！Jcoin:70 EXP:70` 时，两项奖励均为 `70`。仅收到 `Jcoin:70 EXP:70` 时会抛出 `ResponseException`。
+
+为兼容旧版，两端收到仅含 `签到成功` 的消息时，两项奖励均为 `null`。
 
 服务端更新签到记录和进度可能有延迟。方法直接返回回执，不等待或轮询状态。成功后立即查询仍可能看到旧记录，请勿据此重复签到。
 
