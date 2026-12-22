@@ -38,7 +38,7 @@ public record JmTrackingItem(
     /**
      * 获取封面图片URL
      *
-     * @return 封面图片URL
+     * @return 封面图片原始地址，网页端可能为相对路径
      */
     public String getImage() {
         return image;
@@ -47,7 +47,7 @@ public record JmTrackingItem(
     /**
      * 获取更新时间戳
      *
-     * @return 更新时间戳（Unix秒）
+     * @return 更新时间戳（Unix秒），网页端未提供时为空字符串
      */
     public String getUpdateAt() {
         return updateAt;

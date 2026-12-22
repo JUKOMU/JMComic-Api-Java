@@ -80,14 +80,14 @@ public final class SearchQuery {
     }
 
     /**
-     * 移动端搜索年份，未指定时为 null。
+     * 搜索年份，未指定时为 null。
      */
     public Integer getYear() {
         return year;
     }
 
     /**
-     * 移动端搜索月份，未指定时为 null。
+     * 搜索月份，未指定时为 null。
      */
     public Integer getMonth() {
         return month;
@@ -175,7 +175,7 @@ public final class SearchQuery {
         }
 
         /**
-         * 设置移动端搜索年份，可单独指定，不影响分类筛选。
+         * 设置搜索年份，可单独指定，不影响分类排行。网页端指定后优先于时间范围。
          */
         public Builder year(int year) {
             this.year = year;
@@ -183,7 +183,7 @@ public final class SearchQuery {
         }
 
         /**
-         * 设置移动端搜索月份（1 至 12），与年份分别提交。
+         * 设置搜索月份（1 至 12）。网页端需同时指定年份，移动端独立提交月份。
          */
         public Builder month(int month) {
             this.month = month;

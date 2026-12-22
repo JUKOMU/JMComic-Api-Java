@@ -48,7 +48,7 @@ public interface JmClient {
     JmPhoto getPhoto(String photoId);
 
     /**
-     * 搜索本子
+     * 搜索本子。网页端指定年份后按年月筛选，忽略时间范围。未指定年份时忽略月份。
      *
      * @param query 搜索的参数
      * @return 搜索页的一页结果
@@ -123,9 +123,9 @@ public interface JmClient {
     void forgotPassword(String email);
 
     /**
-     * 获取用户个人资料
+     * 获取用户个人资料。网页端只读取当前 Cookie 会话的资料。
      *
-     * @param uid 用户ID
+     * @param uid 移动端用户 ID，网页端忽略，可传 null
      * @return 用户个人资料
      */
     JmUserProfile getUserProfile(String uid);
@@ -357,7 +357,7 @@ public interface JmClient {
     JmSearchPage getPromoteList(JmPromoteCategory category, int page);
 
     /**
-     * 获取连载/系列化列表（分页）
+     * 获取已完结的全部类型连载。网页端第一页返回全部作品，后续页为空。
      *
      * @param page 页码（从1开始）
      * @return 连载列表分页结果
@@ -365,7 +365,7 @@ public interface JmClient {
     JmSearchPage getSerialization(int page);
 
     /**
-     * 获取每周必看列表
+     * 获取每周必看列表。期数标题可能为空，查询详情时使用期数 ID。
      *
      * @return 每周必看列表数据
      */
@@ -422,7 +422,7 @@ public interface JmClient {
     void setAlbumSertracking(String id);
 
     /**
-     * 获取连载跟踪列表
+     * 获取连载跟踪列表。网页端需要登录用户名，封面可能是相对路径，更新时间为空字符串。
      *
      * @param page 页码（从1开始）
      * @return 跟踪列表分页结果
@@ -485,7 +485,7 @@ public interface JmClient {
     /**
      * 获取当前签到活动及记录。签到成功后，服务端的记录和进度可能延迟更新。
      *
-     * @param userId 用户ID
+     * @param userId 移动端用户 ID，网页端使用当前登录会话并忽略该参数
      * @return 签到状态
      * @throws ResponseException      服务端返回业务错误
      * @throws ParseResponseException 响应结构异常或缺少活动 ID
@@ -495,7 +495,7 @@ public interface JmClient {
     /**
      * 执行每日签到，直接返回本次签到回执，不等待签到状态更新。
      *
-     * @param userId  用户ID（当前登录用户的 uid）
+     * @param userId  移动端当前登录用户的 ID，网页端仅为当前 Cookie 会话签到并忽略该参数
      * @param dailyId 签到活动 ID，取自 {@link JmDailyCheckInStatus#dailyId()}
      * @return 签到回执，未提供奖励数值时金币和经验为 null
      * @throws ResponseException      重复签到、服务端返回业务错误或无法确认签到成功

@@ -48,7 +48,7 @@
 |----|------|
 | `JmUserInfo` | 用户信息（登录返回） |
 | `JmUserProfile` | 用户个人资料 |
-| `JmDailyCheckInStatus` | 当前签到活动、进度、分组记录及补签信息 |
+| `JmDailyCheckInStatus` | 当前活动和分组记录，网页端进度为空字符串，补签字段为 `null` |
 | `JmDailyCheckInRecordItem` | 活动内单日的日号、签到状态和奖励日标记 |
 | `JmDailyCheckInResult` | 签到成功回执，包含原始消息及可空的金币和经验值 |
 | `JmDailyCheckInOption` | 签到历史的年份选项，`title` 用于筛选月份 |
@@ -88,7 +88,7 @@
 | `JmNotificationPage` | 通知列表分页 |
 | `JmNotification` | 单条通知 |
 | `JmTrackingPage` | 追踪列表分页 |
-| `JmTrackingItem` | 追踪条目 |
+| `JmTrackingItem` | 追踪条目，网页端封面可能为相对路径，更新时间为空字符串 |
 
 ## 发现
 

@@ -93,9 +93,12 @@ public class FetchDataSample {
         System.out.println("First image URL: " + photo.images().get(0).getDownloadUrl());
     }
 
+    /**
+     * 演示同时指定年份和月份，读取该月的第一页搜索结果。
+     */
     private static void searchAlbums(AbstractJmClient client, String keyword) {
         System.out.println("Searching for keyword: " + keyword);
-        SearchQuery query = new SearchQuery.Builder().text(keyword).page(1).build();
+        SearchQuery query = new SearchQuery.Builder().text(keyword).year(2025).month(1).page(1).build();
         JmSearchPage searchPage = client.search(query);
         System.out.println("Success! Total pages found: " + searchPage.totalPages());
         searchPage.content().forEach(albumMeta ->
@@ -181,22 +184,32 @@ public class FetchDataSample {
                 System.out.printf("  - [ID: %s] %s%n", meta.id(), meta.title()));
     }
 
+    /**
+     * 展示期数和时间范围，然后使用目录中的首个分栏 ID 查询最新一期。
+     */
     private static void fetchWeeklyPicks(AbstractJmClient client) {
         System.out.println("Fetching weekly picks ...");
         JmWeeklyPicksList picks = client.getWeeklyPicksList();
         System.out.println("Success! Categories: " + picks.getCategories().size());
         picks.getCategories().stream().limit(3).forEach(cat ->
-                System.out.printf("  - %s (id=%s)%n", cat.getTitle(), cat.getId()));
+                System.out.printf("  - %s %s (id=%s)%n", cat.getTime(), cat.getTitle(), cat.getId()));
+        if (!picks.type().isEmpty()) {
+            JmWeeklyPicksDetail latest = client.getWeeklyPicksDetail("", picks.type().get(0).id(), 1);
+            System.out.println("最新一期分栏作品数 " + latest.total());
+        }
     }
 
     // ========== 连载追踪 ==========
 
+    /**
+     * 展示追更列表首页，仅在服务端提供更新时间时显示该字段。
+     */
     private static void fetchTracking(AbstractJmClient client) {
         System.out.println("Fetching tracking list (page=1) ...");
         JmTrackingPage tracking = client.getAlbumTrackingList(1);
         System.out.println("Success! Total: " + tracking.getTotalCnt());
         tracking.getItem().stream().limit(5).forEach(item ->
-                System.out.printf("  - [ID: %s] %s (updated=%s)%n",
-                        item.getId(), item.getName(), item.getUpdateAt()));
+                System.out.printf("  - [ID: %s] %s%s%n", item.getId(), item.getName(),
+                        item.getUpdateAt().isEmpty() ? "" : " (updated=" + item.getUpdateAt() + ")"));
     }
 }

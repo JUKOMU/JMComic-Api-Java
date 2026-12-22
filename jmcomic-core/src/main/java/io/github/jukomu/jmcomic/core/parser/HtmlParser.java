@@ -1,18 +1,20 @@
 package io.github.jukomu.jmcomic.core.parser;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParser;
+import com.google.gson.*;
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException;
 import io.github.jukomu.jmcomic.api.exception.ResponseException;
 import io.github.jukomu.jmcomic.api.model.*;
 import io.github.jukomu.jmcomic.core.constant.JmConstants;
+import okhttp3.HttpUrl;
 import org.apache.commons.lang3.StringUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -36,8 +38,20 @@ public final class HtmlParser {
     private static final Pattern PATTERN_JM_DOMAIN = Pattern.compile("^(?:https?://)?(?:[^@\\n]+@)?(?:www\\.)?([^:/\\n?]+)");
     public static final Pattern PATTERN_HTML_ALBUM_VIEWS = Pattern.compile("<span>(.*?)</span>\\n *<span>(次觀看|观看次数|次观看次数|次觀看次數|觀看次數|views)</span>");
     public static final Pattern PATTERN_HTML_SEARCH_TOTAL = Pattern.compile("<span class=\"text-white\">(\\d+)\\+?</span>(?=[^<]*?(?:搜索|結果|顯示|结果|显示))");
-    public static final Pattern PATTERN_HTML_SEARCH_TOTAL2 = Pattern.compile("class=\"text-white\">(\\d+)</span> A漫.");
+    public static final Pattern PATTERN_HTML_SEARCH_TOTAL2 = Pattern.compile("class=\"text-white\">(\\d+)</span>\\s*A漫\\.");
     private static final Pattern PATTERN_PHOTO_ID = Pattern.compile("/photo/(\\d+)/?");
+    private static final Pattern PATTERN_SEARCH_PAGE_TOTAL = Pattern.compile("共\\s*(\\d+|\\d{1,3}(?:,\\d{3})+)\\s*部");
+    private static final Pattern PATTERN_WEEK_ID = Pattern.compile("^/week/(\\d+)(?:[/?#]|$)");
+    private static final Pattern PATTERN_TRACKING_TOTAL = Pattern.compile("[總总][數数]\\s*[:：]\\s*(\\d+)(?=\\s|/|$)");
+
+    private static final Pattern PATTERN_DAILY_COIN = Pattern.compile(
+            "(?:金[幣币]|Jcoin)\\s*[:：+]?\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_DAILY_EXP = Pattern.compile(
+            "(?:經驗|经验|EXP)\\s*[:：+]?\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_DAILY_SUCCESS = Pattern.compile(
+            "^(?:(?:恭喜[您你]?[，,！!\\s]*)?[您你]?(?:已經完成每日簽到|已经完成每日签到)"
+                    + "|打卡成功|簽到成功|签到成功)(?:$|[！!，,。\\s])");
+    private static final Pattern PATTERN_DAILY_REJECTION = Pattern.compile("失敗|失败|重複|重复|請勿|请勿");
 
     /**
      * 解析本子详情页 (Album Page)。
@@ -53,19 +67,20 @@ public final class HtmlParser {
 
         return new JmAlbum(
                 id,
-                ParseHelper.selectFirstText(doc, "h1#book-name", "album title"),
-                ParseHelper.selectFirstText(doc, "h2:contains(叙述：), h2:contains(敘述：)", "album description").replace("叙述：", "").trim(),
+                ParseHelper.selectFirstTextOrNull(doc, "h1#book-name"),
+                ParseHelper.selectFirstTextOrEmpty(doc, "h2:contains(叙述：), h2:contains(敘述：)")
+                        .replace("叙述：", "").trim(),
                 extractVarFromScript(doc, "scramble_id"),
                 // 添加时间 (HTML 中为 "更新日期")
                 extractDate(doc, "更新日期"),
                 // 页数
                 parsePageCount(doc),
                 // 喜欢数
-                ParseHelper.selectFirstText(doc, "#albim_likes_" + id, "likes count"),
+                ParseHelper.selectFirstTextOrNull(doc, "#albim_likes_" + id),
                 // 观看次数
                 extractViewsCount(doc),
                 // 评论数
-                ParseHelper.parseIntOrDefault(ParseHelper.selectFirstText(doc, "#total_video_comments", "comment count"), 0),
+                ParseHelper.parseIntOrDefault(ParseHelper.selectFirstTextOrNull(doc, "#total_video_comments"), 0),
                 // 封面/分类 (HTML 解析不支持)
                 null,
                 null,
@@ -264,7 +279,7 @@ public final class HtmlParser {
         Elements items = root.select("div.episode-list-box > ul.episode-ul > li > a");
         if (items.isEmpty()) {
             // 对于单章本，创建一个虚拟的章节指向自身
-            String title = ParseHelper.selectFirstText(root, "#book-name", "album title");
+            String title = ParseHelper.selectFirstTextOrNull(root, "#book-name");
             return List.of(new JmPhotoMeta(albumId, title, 1));
         }
 
@@ -412,51 +427,185 @@ public final class HtmlParser {
     }
 
     /**
-     * 解析搜索结果页或分类列表页。
+     * 区分独立登录页、业务错误和普通页面内嵌的登录弹窗。
      *
-     * @param html        完整的HTML页面内容。
-     * @param currentPage 当前页码。
-     * @return 一个 JmSearchPage 对象。
+     * @throws ResponseException 页面要求登录，或弹窗外出现业务错误提示
      */
-    public static JmSearchPage parseSearchPage(String html, int currentPage) {
+    private static Document parseBusinessPage(String html) {
         Document doc = Jsoup.parse(html);
-
-        Element errorElement = doc.selectFirst("div.alert-danger");
-        if (errorElement != null) {
-            throw new ResponseException(errorElement.text());
+        if (doc.selectFirst("form[action=/login]:not(.modal form)") != null) {
+            throw new ResponseException("请先登录网页端");
         }
-
-        // 总结果数
-        int totalItems = parseTotalItems(html);
-        // 计算总页数
-        int totalPages = (totalItems == 0) ? 0 : (int) Math.ceil((double) totalItems / JmConstants.PAGE_SIZE_SEARCH);
-
-        // 选择所有本子卡片
-        Elements albumCards = doc.select("div.thumb-overlay");
-        if (albumCards.isEmpty()) {
-            albumCards = doc.select("div.thumb-overlay-albums");
+        String error = ParseHelper.selectFirstTextOrEmpty(doc, "div.alert-danger:not(.modal div)");
+        if (!error.isEmpty()) {
+            throw new ResponseException(error);
         }
-
-        List<JmAlbumMeta> content = albumCards.stream()
-                .map(HtmlParser::parseAlbumCard)
-                .collect(Collectors.toList());
-
-        return new JmSearchPage(currentPage, totalItems, totalPages, content);
+        return doc;
     }
 
-    private static JmAlbumMeta parseAlbumCard(Element card) {
-        Element parent = card.parent();
-        Element link = parent.selectFirst("div.thumb-overlay, div.thumb-overlay-albums").selectFirst("a");
-        Element img = link.selectFirst("img");
-        String id = extractIdFromUrl(link.attr("href"));
-        String title = img.attr("title");
-        Element authorElement = parent.selectFirst("div.title-truncate:not(.tags):not(.video-title)");
-        List<String> authors = authorElement != null
-                ? ParseHelper.selectAllText(authorElement, "div.title-truncate a")
-                : Collections.emptyList();
-        List<String> tags = ParseHelper.selectAllText(parent, "div.tags a");
+    /**
+     * 解析搜索、分类和推广列表。零结果页也可能含有推荐轮播，不能将其计入结果。
+     */
+    public static JmSearchPage parseSearchPage(String html, int currentPage) {
+        Document doc = parseBusinessPage(html);
+        Elements cards = doc.select("div.list-col:has(a[href*=/album/]):not(.owl-carousel .list-col)");
+        List<JmAlbumMeta> items = parseAlbumCards(cards);
+        int total = parseSearchTotal(doc, html, items.isEmpty());
+        int pages = (int) Math.ceil((double) total / JmConstants.PAGE_SIZE_SEARCH);
+        return new JmSearchPage(currentPage, total, pages, items);
+    }
 
-        return new JmAlbumMeta(id, title, authors, tags);
+    /**
+     * 优先读取分页汇总，其次读取标题中的总数。只有明确提示无结果的空页才能省略总数。
+     *
+     * @throws ParseResponseException 页面缺少有效总数，也无法确认为空结果
+     */
+    private static int parseSearchTotal(Document doc, String html, boolean empty) {
+        String summary = ParseHelper.selectFirstTextOrEmpty(doc, ".search-pagination-total");
+        Matcher[] counts = {
+                PATTERN_SEARCH_PAGE_TOTAL.matcher(summary),
+                PATTERN_HTML_SEARCH_TOTAL.matcher(html),
+                PATTERN_HTML_SEARCH_TOTAL2.matcher(html)
+        };
+        for (Matcher count : counts) {
+            if (count.find()) {
+                return ParseHelper.parseRequiredInt(count.group(1).replace(",", ""), "搜索总数格式异常");
+            }
+        }
+        if (empty && doc.selectFirst(".well-sm .text-danger:matches(^查[無无]\\s*A漫)") != null) {
+            return 0;
+        }
+        throw new ParseResponseException("缺少搜索结果总数或空结果提示");
+    }
+
+    /**
+     * 解析搜索、分类、推广及每周必看的作品卡片。作者和标签共用截断样式，需分区提取。
+     */
+    private static List<JmAlbumMeta> parseAlbumCards(Elements cards) {
+        List<JmAlbumMeta> items = new ArrayList<>(cards.size());
+        for (Element card : cards) {
+            List<String> authors = ParseHelper.selectAllText(card, ".title-truncate:not(.tags):not(.video-title) a");
+            List<String> tags = ParseHelper.selectAllText(card, "div.tags a");
+            items.add(new JmAlbumMeta(extractCardId(card), extractCardTitle(card), authors, tags));
+        }
+        return items;
+    }
+
+    /**
+     * 从卡片的作品详情链接提取数字 ID，缺失时拒绝返回不完整的作品。
+     */
+    private static String extractCardId(Element card) {
+        String href = ParseHelper.selectFirstAttrOrEmpty(card, "a[href*=/album/]", "href");
+        String id = extractIdFromUrl(href);
+        if (id.isEmpty()) {
+            throw new ParseResponseException("作品卡片缺少有效的作品 ID");
+        }
+        return id;
+    }
+
+    /**
+     * 卡片没有标题文本时，使用封面图片的 {@code title} 属性。
+     */
+    private static String extractCardTitle(Element card) {
+        String title = ParseHelper.selectFirstTextOrEmpty(card, ".video-title, .image-item-text");
+        if (title.isEmpty()) {
+            title = ParseHelper.selectFirstAttrOrEmpty(card, "img[title]", "title").trim();
+        }
+        if (title.isEmpty()) {
+            throw new ParseResponseException("作品卡片缺少标题");
+        }
+        return title;
+    }
+
+    /**
+     * 优先读取延迟加载的封面地址，保留相对路径和查询参数。无封面时返回空字符串。
+     */
+    private static String extractCardCover(Element card) {
+        Element image = card.selectFirst("a[href*=/album/] img");
+        if (image == null) {
+            return "";
+        }
+        String original = image.attr("data-original");
+        if (!original.isEmpty()) {
+            return original;
+        }
+        return StringUtils.defaultIfEmpty(image.attr("data-src"), image.attr("src"));
+    }
+
+    /**
+     * 已完结和按星期展示的连载页共用单页列表。无作品时以全部类型筛选项识别有效页面。
+     */
+    public static JmSearchPage parseSerializationPage(String html) {
+        Document doc = parseBusinessPage(html);
+        Elements cards = doc.select("div.list-item[data-ctype]");
+        if (cards.isEmpty() && doc.selectFirst("li[data-ctype=all]") == null) {
+            throw new ParseResponseException("缺少连载筛选栏或作品列表");
+        }
+
+        List<JmAlbumMeta> items = new ArrayList<>(cards.size());
+        for (Element card : cards) {
+            String category = ParseHelper.selectFirstTextOrEmpty(card, ".label-category");
+            items.add(new JmAlbumMeta(
+                    extractCardId(card),
+                    extractCardTitle(card),
+                    Collections.emptyList(),
+                    Collections.emptyList(),
+                    "",
+                    extractCardCover(card),
+                    category.isEmpty() ? null : new JmCategoryMeta("", category),
+                    null
+            ));
+        }
+        return new JmSearchPage(1, items.size(), items.isEmpty() ? 0 : 1, items);
+    }
+
+    /**
+     * 解析每周必看的期数与分栏。链接 ID 可能与展示期号不同，部分期数没有标题。
+     */
+    public static JmWeeklyPicksList parseWeeklyList(String html) {
+        return parseWeeklyNavigation(parseBusinessPage(html));
+    }
+
+    /**
+     * 网页按分栏整页返回，页码仅标记本次请求，重复的内容仍保留。
+     */
+    public static JmWeeklyPicksDetail parseWeeklyDetail(String html, int page) {
+        Document doc = parseBusinessPage(html);
+        parseWeeklyNavigation(doc);
+        List<JmAlbumMeta> items = parseAlbumCards(doc.select("div.video-text-block"));
+        return new JmWeeklyPicksDetail(items.size(), page, items);
+    }
+
+    /**
+     * 列表和详情共用期数与分栏导航，只有导航有效时才接受没有作品的详情页。
+     *
+     * @throws ParseResponseException 期数链接无效，或缺少带有分栏 ID 和标题的链接
+     */
+    private static JmWeeklyPicksList parseWeeklyNavigation(Document doc) {
+        List<JmWeeklyPicksCategory> categories = new ArrayList<>();
+        for (Element item : doc.select("li.week-time-item")) {
+            String href = ParseHelper.selectFirstAttrOrEmpty(item, "a[href]", "href");
+            String id = ParseHelper.extractByRegex(href, PATTERN_WEEK_ID, "每周必看期数");
+            categories.add(new JmWeeklyPicksCategory(
+                    id,
+                    ParseHelper.selectFirstTextOrEmpty(item, ".week-title"),
+                    ParseHelper.selectFirstTextOrEmpty(item, ".week-time")
+            ));
+        }
+
+        List<JmWeeklyPicksType> types = new ArrayList<>();
+        for (Element link : doc.select(".nav-pills a[href^=/week]")) {
+            HttpUrl url = HttpUrl.parse("https://localhost" + link.attr("href"));
+            String type = url == null ? null : url.queryParameter("type");
+            String title = link.text();
+            if (StringUtils.isNotBlank(type) && !title.isEmpty()) {
+                types.add(new JmWeeklyPicksType(type, title));
+            }
+        }
+        if (categories.isEmpty() || types.isEmpty()) {
+            throw new ParseResponseException("每周必看缺少期数或分栏");
+        }
+        return new JmWeeklyPicksList(categories, types);
     }
 
     /**
@@ -511,21 +660,83 @@ public final class HtmlParser {
     }
 
     /**
-     * 从页面中提取搜索结果的总项目数。
-     *
-     * @param html html
-     * @return 搜索结果的总数量。
+     * 只读取当前用户资料表单中模型所需的字段，忽略同页登录弹窗和密码控件。
      */
-    private static int parseTotalItems(String html) {
-        Matcher matcher = PATTERN_HTML_SEARCH_TOTAL.matcher(html);
-        if (matcher.find()) {
-            return Integer.parseInt(matcher.group(1));
+    public static JmUserProfile parseUserProfile(String html) {
+        Element form = parseBusinessPage(html).selectFirst("form#user_profile_form");
+        if (form == null) {
+            throw new ParseResponseException("缺少用户资料表单");
         }
-        Matcher matcher2 = PATTERN_HTML_SEARCH_TOTAL2.matcher(html);
-        if (matcher2.find()) {
-            return Integer.parseInt(matcher2.group(1));
+        String username = ParseHelper.selectFirstAttrOrEmpty(form, "input[name=username]", "value");
+        if (StringUtils.isBlank(username)) {
+            throw new ParseResponseException("缺少用户资料表单或用户名");
         }
-        return 0;
+
+        return new JmUserProfile(
+                username,
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=email]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=nickname]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=lname]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=fname]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=bday]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "select[name=relation] option[selected]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "select[name=interested] option[selected]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=website]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=town]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=city]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=country]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=occupation]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=company]", "value"),
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=school]", "value"),
+                ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=aboutme]"),
+                ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=interest_hobby]"),
+                ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=fav_movie_show]"),
+                ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=fav_music]"),
+                ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=fav_book]"),
+                ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=turnon]"),
+                ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=turnoff]")
+        );
+    }
+
+    /**
+     * 解析追更列表。总数右侧是容量上限，越界空页可能只显示上限。
+     *
+     * @throws ParseResponseException 缺少列表结构，或有作品但无法读取追更总数
+     */
+    public static JmTrackingPage parseTrackingPage(String html) {
+        Element form = parseBusinessPage(html).selectFirst("form#watch_form");
+        if (form == null) {
+            throw new ParseResponseException("缺少追更列表");
+        }
+
+        Elements cards = form.select("div.list-col");
+        String heading = ParseHelper.selectFirstTextOrNull(form, ".panel-heading");
+        if (cards.isEmpty() && (heading == null || form.selectFirst(".panel-body") == null)) {
+            throw new ParseResponseException("缺少追更列表内容区域");
+        }
+
+        String summary = heading == null ? form.ownText() : heading;
+        Matcher total = PATTERN_TRACKING_TOTAL.matcher(summary);
+        String totalCount;
+        if (total.find()) {
+            totalCount = total.group(1);
+        } else if (cards.isEmpty()) {
+            totalCount = "0";
+        } else {
+            throw new ParseResponseException("缺少追更总数");
+        }
+
+        List<JmTrackingItem> items = new ArrayList<>(cards.size());
+        for (Element card : cards) {
+            // 封面地址中的版本号不能用作作品更新时间。
+            items.add(new JmTrackingItem(
+                    extractCardId(card),
+                    extractCardTitle(card),
+                    extractCardCover(card),
+                    ""
+            ));
+        }
+        return new JmTrackingPage(totalCount, items);
     }
 
     /**
@@ -706,7 +917,7 @@ public final class HtmlParser {
                 }
             }
         }
-        String nickname = right != null ? ParseHelper.selectFirstText(right, ".timeline-username", "comment username") : "";
+        String nickname = right != null ? ParseHelper.selectFirstTextOrNull(right, ".timeline-username") : "";
         String photo = "";
         if (avatar != null) {
             String src = avatar.attr("src");
@@ -714,8 +925,8 @@ public final class HtmlParser {
                 photo = domain + src;
             }
         }
-        String expinfo = left != null ? ParseHelper.selectFirstText(left, ".timeline-user-level", "comment user level") : "";
-        String postDate = right != null ? ParseHelper.selectFirstText(right, ".timeline-date", "comment date") : "";
+        String expinfo = left != null ? ParseHelper.selectFirstTextOrNull(left, ".timeline-user-level") : "";
+        String postDate = right != null ? ParseHelper.selectFirstTextOrNull(right, ".timeline-date") : "";
 
         Element contentElement = right != null ? right.selectFirst(".timeline-content") : null;
         String content = contentElement != null ? contentElement.text().trim() : "";
@@ -790,5 +1001,265 @@ public final class HtmlParser {
             return matcher.group(1).trim();
         }
         return null;
+    }
+
+    /**
+     * 从首页确认签到入口并读取活动信息。匿名用户也能查询日历，不能据此判断登录状态。
+     */
+    public static DailyActivity parseDailyActivity(String html) {
+        Element popup = parseBusinessPage(html).selectFirst("#bouns-popup");
+        if (popup == null) {
+            throw new ParseResponseException("首页缺少签到活动");
+        }
+        if (popup.selectFirst("[onclick*=redirectToLogin]") != null) {
+            throw new ResponseException("请先登录网页端");
+        }
+
+        int id = ParseHelper.parseRequiredInt(popup.attr("data-dailyid"), "签到字段无效：daily_id");
+        if (id <= 0 || popup.selectFirst(".login-bouns") == null) {
+            throw new ParseResponseException("缺少有效的签到活动 ID 或签到按钮");
+        }
+        Elements coins = popup.select(".daily-report .award b.coin");
+        Elements exp = popup.select(".daily-report .award b:matchesOwn((?i)exp)");
+        return new DailyActivity(
+                id,
+                ParseHelper.selectFirstTextOrEmpty(popup, ".modal-title"),
+                extractDailyReward(coins, 0),
+                extractDailyReward(exp, 0),
+                extractDailyReward(coins, 1),
+                extractDailyReward(exp, 1)
+        );
+    }
+
+    /**
+     * 两列奖励依次对应连续签到三天和七天。列数不符时无法确定归属，返回空字符串。
+     */
+    private static String extractDailyReward(Elements values, int index) {
+        return values.size() == 2 ? values.get(index).text().replaceAll("[^0-9]", "") : "";
+    }
+
+    /**
+     * 将首页活动和同一活动的日历合并为签到状态。网页未提供进度原文和补签额度。
+     */
+    public static JmDailyCheckInStatus parseDailyStatus(DailyActivity activity, String json) {
+        JsonObject event = parseDailyResponse(json);
+        DailyCalendar calendar = parseDailyCalendar(event, false);
+        return new JmDailyCheckInStatus(
+                activity.id(),
+                activity.threeDaysCoin(),
+                activity.threeDaysExp(),
+                activity.sevenDaysCoin(),
+                activity.sevenDaysExp(),
+                activity.title(),
+                extractDailyField(event, "pc_img"),
+                extractDailyField(event, "mb_img"),
+                "",
+                calendar.toRecords()
+        );
+    }
+
+    /**
+     * 提交前确认今日未签。网页表单的 oldStep 填写本次签到后的阶段。
+     */
+    public static int parseNextDailyStep(String json) {
+        return parseDailyCalendar(parseDailyResponse(json), true).oldStep() + 1;
+    }
+
+    /**
+     * 查询状态和提交前共用活动与日历校验。今日已签时仍可查询日历。
+     *
+     * @param forSubmission 提交前遇到 {@code finished} 时立即停止，即使响应未包含日历
+     * @throws ResponseException      活动查询失败或重复提交
+     * @throws ParseResponseException 日历缺失、日期冲突或连续签到天数无效
+     */
+    private static DailyCalendar parseDailyCalendar(JsonObject event, boolean forSubmission) {
+        String error = extractDailyField(event, "error");
+        boolean finished = "finished".equals(error);
+        if (forSubmission && finished) {
+            throw new ResponseException("今日已签到");
+        }
+        String status = extractDailyField(event, "status");
+        if ((!error.isEmpty() && !finished) || (!status.isEmpty() && !"1".equals(status))) {
+            throw new ResponseException("获取签到状态失败");
+        }
+
+        JsonArray signedDays = requireDailyArray(event, "dateArray");
+        JsonArray missedDays = requireDailyArray(event, "dateMiss");
+        JsonArray rewardDates = requireDailyArray(event, "dateEvent");
+        int oldStep = ParseHelper.parseRequiredInt(extractDailyField(event, "oldStep"), "签到字段无效：oldStep");
+        if (oldStep < 0 || oldStep == Integer.MAX_VALUE) {
+            throw new ParseResponseException("连续签到天数无效");
+        }
+
+        // 按日号直接索引，未出现在已签或漏签列表中的日期保留 null。
+        Boolean[] signed = new Boolean[32];
+        boolean[] bonus = new boolean[32];
+        int lastDay = 0;
+        for (JsonElement value : signedDays) {
+            int day = parseDayOfMonth(value);
+            signed[day] = true;
+            lastDay = Math.max(lastDay, day);
+        }
+        for (JsonElement value : missedDays) {
+            int day = parseDayOfMonth(value);
+            if (Boolean.TRUE.equals(signed[day])) {
+                throw new ParseResponseException("签到记录与漏签日期冲突");
+            }
+            signed[day] = false;
+            lastDay = Math.max(lastDay, day);
+        }
+
+        // 只有奖励日包含年月，缺少奖励日时仅展示到已知的最后一天。
+        YearMonth month = null;
+        for (JsonElement value : rewardDates) {
+            LocalDate date = parseRewardDate(value);
+            YearMonth rewardMonth = YearMonth.from(date);
+            if ((month != null && !month.equals(rewardMonth)) || lastDay > rewardMonth.lengthOfMonth()) {
+                throw new ParseResponseException("签到日期超出活动月份");
+            }
+            month = rewardMonth;
+            bonus[date.getDayOfMonth()] = true;
+        }
+        return new DailyCalendar(oldStep, month == null ? lastDay : month.lengthOfMonth(), signed, bonus);
+    }
+
+    /**
+     * 已签日、漏签日和奖励日允许为空数组，缺失或类型错误时不能确认活动状态。
+     */
+    private static JsonArray requireDailyArray(JsonObject event, String key) {
+        JsonElement value = event.get(key);
+        if (value == null || !value.isJsonArray()) {
+            throw new ParseResponseException("签到状态缺少日历或连续签到天数");
+        }
+        return value.getAsJsonArray();
+    }
+
+    /**
+     * 读取已签或漏签的日号，具体月份的天数上限由奖励日确定。
+     */
+    private static int parseDayOfMonth(JsonElement value) {
+        if (!value.isJsonPrimitive()) {
+            throw new ParseResponseException("签到日号无效");
+        }
+        int day = ParseHelper.parseRequiredInt(value.getAsString(), "签到字段无效：日号");
+        if (day < 1 || day > 31) {
+            throw new ParseResponseException("签到日号无效");
+        }
+        return day;
+    }
+
+    /**
+     * 提取奖励日的日期部分，忽略服务端附带的时间。
+     */
+    private static LocalDate parseRewardDate(JsonElement value) {
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw new ParseResponseException("奖励日格式异常");
+        }
+        try {
+            return LocalDate.parse(value.getAsString().split(" ", 2)[0]);
+        } catch (DateTimeParseException e) {
+            throw new ParseResponseException("奖励日日期异常", e);
+        }
+    }
+
+    /**
+     * 确认签到成功后提取奖励。重复签到提示也可能以成功字样开头。
+     */
+    public static JmDailyCheckInResult parseDailyCheckInResult(String json) {
+        JsonObject result = parseDailyResponse(json);
+        String error = extractDailyField(result, "error");
+        String status = extractDailyField(result, "status");
+        if ("finished".equals(error)) {
+            throw new ResponseException("今日已签到");
+        }
+        if (!error.isEmpty() || (!status.isEmpty() && !"1".equals(status))) {
+            throw new ResponseException("网页签到失败");
+        }
+
+        String message = extractDailyField(result, "msg");
+        String text = message.trim();
+        if (text.isEmpty()) {
+            throw new ParseResponseException("签到回执缺少有效消息");
+        }
+        if (!PATTERN_DAILY_SUCCESS.matcher(text).find() || PATTERN_DAILY_REJECTION.matcher(text).find()) {
+            throw new ResponseException("无法确认网页签到成功");
+        }
+
+        Integer coin = extractRewardAmount(PATTERN_DAILY_COIN, message);
+        Integer exp = extractRewardAmount(PATTERN_DAILY_EXP, message);
+        return new JmDailyCheckInResult(message, coin, exp);
+    }
+
+    /**
+     * 回执未提供奖励数值时返回 {@code null}，与明确奖励为零的情况区分。
+     */
+    private static Integer extractRewardAmount(Pattern pattern, String message) {
+        Matcher matcher = pattern.matcher(message);
+        return matcher.find() ? ParseHelper.parseRequiredInt(matcher.group(1), "签到字段无效：奖励") : null;
+    }
+
+    /**
+     * 解析签到活动或提交回执的 JSON 对象。收到 HTML 时先识别登录页和业务错误页。
+     */
+    private static JsonObject parseDailyResponse(String json) {
+        if (json.trim().startsWith("<")) {
+            parseBusinessPage(json);
+            throw new ParseResponseException("签到请求未返回 JSON");
+        }
+        try {
+            return JsonParser.parseString(json).getAsJsonObject();
+        } catch (JsonParseException | IllegalStateException e) {
+            throw new ParseResponseException("签到响应格式异常", e);
+        }
+    }
+
+    /**
+     * 读取签到响应中的标量字段，缺失或为 JSON {@code null} 时返回空字符串。
+     */
+    private static String extractDailyField(JsonObject data, String key) {
+        JsonElement value = data.get(key);
+        if (value == null || value.isJsonNull()) {
+            return "";
+        }
+        if (!value.isJsonPrimitive()) {
+            throw new ParseResponseException("签到字段格式异常：" + key);
+        }
+        return value.getAsString();
+    }
+
+    /**
+     * 首页弹窗提供的活动信息，供客户端查询同一活动的日历。
+     */
+    public record DailyActivity(
+            int id,
+            String title,
+            String threeDaysCoin,
+            String threeDaysExp,
+            String sevenDaysCoin,
+            String sevenDaysExp
+    ) {
+    }
+
+    /**
+     * 已校验的活动日历。提交只需连续签到天数，查询状态时才生成展示记录。
+     */
+    private record DailyCalendar(int oldStep, int lastDay, Boolean[] signed, boolean[] bonus) {
+
+        /**
+         * 从 01 日起每七天一组，最后一组可以不足七天。
+         */
+        private List<List<JmDailyCheckInRecordItem>> toRecords() {
+            List<List<JmDailyCheckInRecordItem>> groups = new ArrayList<>();
+            for (int start = 1; start <= lastDay; start += 7) {
+                List<JmDailyCheckInRecordItem> week = new ArrayList<>(7);
+                int end = Math.min(start + 6, lastDay);
+                for (int day = start; day <= end; day++) {
+                    String label = day < 10 ? "0" + day : String.valueOf(day);
+                    week.add(new JmDailyCheckInRecordItem(label, signed[day], bonus[day]));
+                }
+                groups.add(week);
+            }
+            return groups;
+        }
     }
 }

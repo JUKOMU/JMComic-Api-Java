@@ -3,8 +3,8 @@ package io.github.jukomu.jmcomic.core.parser;
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException;
 import org.jsoup.nodes.Element;
 
+import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,37 +35,53 @@ public final class ParseHelper {
     }
 
     /**
-     * 从 Jsoup 元素中安全地选择第一个匹配的元素并提取其文本
-     *
-     * @throws ParseResponseException 如果选择器没有匹配到任何元素
-     */
-    static String selectFirstText(Element root, String cssSelector, String fieldName) {
-        return Optional.ofNullable(root.selectFirst(cssSelector))
-                .map(Element::text)
-                .map(String::trim)
-                .orElse(null);
-    }
-
-    /**
      * 从 Jsoup 元素中选择所有匹配的元素，提取它们的文本并返回一个列表
      */
     static List<String> selectAllText(Element root, String cssSelector) {
-        return root.select(cssSelector)
+        List<String> values = root.select(cssSelector)
                 .stream()
                 .map(Element::text)
                 .map(String::trim)
                 .distinct()
-                .toList();
+                .collect(Collectors.toList());
+        return Collections.unmodifiableList(values);
     }
 
     /**
-     * 用于 orElse(null) 的情况
+     * 读取首个匹配元素的文本。元素缺失时返回 {@code null}，与元素存在但内容为空区分。
      */
     static String selectFirstTextOrNull(Element root, String cssSelector) {
-        return Optional.ofNullable(root.selectFirst(cssSelector))
-                .map(Element::text)
-                .map(String::trim)
-                .orElse(null);
+        Element element = root.selectFirst(cssSelector);
+        return element == null ? null : element.text().trim();
+    }
+
+    /**
+     * 读取首个匹配元素的文本，缺失时按空字符串处理。
+     */
+    static String selectFirstTextOrEmpty(Element root, String cssSelector) {
+        String text = selectFirstTextOrNull(root, cssSelector);
+        return text == null ? "" : text;
+    }
+
+    /**
+     * 读取首个匹配元素的属性原值。元素或属性缺失时返回空字符串。
+     */
+    static String selectFirstAttrOrEmpty(Element root, String cssSelector, String attribute) {
+        Element element = root.selectFirst(cssSelector);
+        return element == null ? "" : element.attr(attribute);
+    }
+
+    /**
+     * 严格解析必填整数，避免将缺失、格式错误或溢出的字段当作零。
+     *
+     * @throws ParseResponseException 数值无效时保留调用方的错误提示和原始异常
+     */
+    static int parseRequiredInt(String value, String errorMessage) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            throw new ParseResponseException(errorMessage, e);
+        }
     }
 
     static int parseIntOrDefault(String text, Supplier<String> fallbackSupplier) {

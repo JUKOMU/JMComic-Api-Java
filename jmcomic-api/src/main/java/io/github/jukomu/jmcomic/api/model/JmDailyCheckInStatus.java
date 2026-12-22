@@ -27,7 +27,7 @@ public record JmDailyCheckInStatus(
         String backgroundPhone,
         /* 服务端返回的进度原文（如 "14.3%"），统计周期未确认 */
         String currentProgress,
-        /* 按服务端原始分组排列的每日签到记录 */
+        /* 移动端保留原始分组，网页端从 01 日起每七天一组 */
         List<List<JmDailyCheckInRecordItem>> record,
         /* 已用补签次数，未提供时为 null */
         Integer makeupUsed,
@@ -37,7 +37,9 @@ public record JmDailyCheckInStatus(
         Boolean makeupAvailable
 ) {
 
-    /** 兼容未提供补签信息的旧构造方式。 */
+    /**
+     * 兼容未提供补签信息的旧构造方式。
+     */
     public JmDailyCheckInStatus(int dailyId, String threeDaysCoin, String threeDaysExp,
                                 String sevenDaysCoin, String sevenDaysExp, String eventName,
                                 String backgroundPc, String backgroundPhone, String currentProgress,
@@ -121,14 +123,14 @@ public record JmDailyCheckInStatus(
     /**
      * 获取当前进度
      *
-     * @return 服务端进度原文，不能据此推断月签到率
+     * @return 服务端进度原文，网页端未提供时为空字符串，不能据此推断月签到率
      */
     public String getCurrentProgress() {
         return currentProgress;
     }
 
     /**
-     * 获取签到记录。服务端可从 01 日起每七天分组，最后一组可能不足七天。
+     * 获取签到记录。移动端保留服务端分组，网页端从 01 日起每七天分组，最后一组可能不足七天。
      *
      * @return 签到记录二维列表
      */
@@ -136,17 +138,23 @@ public record JmDailyCheckInStatus(
         return record;
     }
 
-    /** @return 已用补签次数，未提供时为 null */
+    /**
+     * @return 已用补签次数，未提供时为 null
+     */
     public Integer getMakeupUsed() {
         return makeupUsed;
     }
 
-    /** @return 补签次数上限，未提供时为 null */
+    /**
+     * @return 补签次数上限，未提供时为 null
+     */
     public Integer getMakeupLimit() {
         return makeupLimit;
     }
 
-    /** @return 当前是否可补签，未提供时为 null */
+    /**
+     * @return 当前是否可补签，未提供时为 null
+     */
     public Boolean getMakeupAvailable() {
         return makeupAvailable;
     }
