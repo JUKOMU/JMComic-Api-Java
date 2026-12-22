@@ -22,7 +22,11 @@ public enum OrderBy {
     /**
      * 最多喜欢
      */
-    MOST_LIKED("tf");
+    MOST_LIKED("tf"),
+    /**
+     * 最旧优先，仅用于移动端搜索。
+     */
+    OLDEST("old");
 
     private final String value;
 

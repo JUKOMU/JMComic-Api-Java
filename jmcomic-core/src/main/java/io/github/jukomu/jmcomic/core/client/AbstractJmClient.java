@@ -1221,9 +1221,16 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
      * @return 收藏夹详情
      */
     protected JmFavoritePage getCachedJmFavoritePage(FavoriteQuery query) {
-        int folderId = query.getFolderId();
-        int page = query.getPage();
-        return (JmFavoritePage) cachePool.get(CacheKey.of(JmFavoritePage.class, folderId + "/" + page));
+        return (JmFavoritePage) cachePool.get(favoritePageKey(query));
+    }
+
+    /** 只有移动端提交排序参数，HTML 收藏页仍按收藏夹和页码缓存。 */
+    private CacheKey favoritePageKey(FavoriteQuery query) {
+        String key = query.getFolderId() + "/" + query.getPage();
+        if (getClientType() == ClientType.API) {
+            key += "/" + query.getOrderBy().getValue();
+        }
+        return CacheKey.of(JmFavoritePage.class, key);
     }
 
     /**
@@ -1247,12 +1254,11 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
     /**
      * 缓存用户收藏夹详情
      *
+     * @param query 获取该页时的查询条件
      * @param favoritePage 收藏夹详情
      */
-    protected void cacheJmFavoritePage(JmFavoritePage favoritePage) {
-        int folderId = favoritePage.getFolderId();
-        int currentPage = favoritePage.getCurrentPage();
-        cachePool.put(CacheKey.of(JmFavoritePage.class, folderId + "/" + currentPage), favoritePage);
+    protected void cacheJmFavoritePage(FavoriteQuery query, JmFavoritePage favoritePage) {
+        cachePool.put(favoritePageKey(query), favoritePage);
     }
 
     /**

@@ -51,6 +51,8 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getComments(ForumQuery)` | `JmCommentList` | 获取评论列表 |
 | `postComment(String, String)` | `JmComment` | 发表本子评论 |
 | `replyToComment(String, String, String)` | `JmComment` | 回复本子评论 |
+| `deleteComment(String)` | `void` | 按评论或回复自身的 CID 删除 |
+| `deleteComment(JmComment)` | `void` | 删除列表中的目标项，同时提交已知的关联 ID |
 | `postBlogComment(String, String, String)` | `JmComment` | 发表博客评论 |
 | `replyToBlogComment(String, String, String, String)` | `JmComment` | 回复博客评论 |
 
@@ -58,12 +60,14 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 
 | 方法 | 返回类型 | 说明 |
 |------|----------|------|
-| `getFavorites(FavoriteQuery)` | `JmFavoritePage` | 获取收藏夹 |
+| `getFavorites(FavoriteQuery)` | `JmFavoritePage` | 按收藏夹和页码查询，移动端支持按收藏时间或更新时间排序 |
 | `toggleAlbumFavorite(String, String)` | `void` | 切换收藏状态 |
 | `manageFavoriteFolder(...)` | `JmFavoriteFolderResult` | 管理收藏文件夹 |
 | `getTagsFavorite()` | `List<JmTagFavorite>` | 获取收藏标签 |
 | `addFavoriteTags(List)` | `void` | 添加收藏标签 |
 | `removeFavoriteTags(List)` | `void` | 删除收藏标签 |
+| `getTagsBlock()` | `JmTagBlockStatus` | 获取屏蔽选择、可选标签和编辑权限 |
+| `setBlockedTags(List<String>)` | `void` | 覆盖全部屏蔽选择，传入空列表表示清空 |
 
 ## 发现
 
@@ -74,7 +78,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getRandomRecommend()` | `List<JmAlbumMeta>` | 随机推荐 |
 | `getPromote()` | `Map` | 首页推广 |
 | `getWeeklyPicksList()` | `JmWeeklyPicksList` | 每周必看列表 |
-| `getWeeklyPicksDetail(String)` | `JmWeeklyPicksDetail` | 每周必看详情 |
+| `getWeeklyPicksDetail(String, String, int)` | `JmWeeklyPicksDetail` | 按期数 ID、分栏 ID 和页码查询每周必看 |
 | `getSerialization(int page)` | `JmSearchPage` | 连载系列 |
 
 ## 通知与追踪
@@ -94,8 +98,9 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 |------|----------|------|
 | `getDailyCheckInStatus(String)` | `JmDailyCheckInStatus` | 签到状态 |
 | `doDailyCheckin(String, int)` | `JmDailyCheckInResult` | 使用活动 ID 签到，返回原始消息和奖励 |
-| `getDailyCheckInOptions(String)` | `List` | 签到选项 |
-| `filterDailyCheckInList(String)` | `List` | 签到历史 |
+| `doMakeupCheckin(String, int, LocalDate)` | `JmDailyCheckInResult` | 使用用户 ID、活动 ID 和指定日期补签 |
+| `getDailyCheckInOptions(String)` | `List<JmDailyCheckInOption>` | 获取签到历史的年份选项 |
+| `filterDailyCheckInList(String)` | `List<JmDailyCheckInMonth>` | 按选项标题获取该年份的签到月份 |
 
 ## 其他
 

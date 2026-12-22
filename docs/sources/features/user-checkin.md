@@ -42,6 +42,10 @@ JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyI
 
 服务端更新签到记录和进度可能有延迟。方法直接返回回执，不等待或轮询状态。成功后立即查询仍可能看到旧记录，请勿据此重复签到。
 
+### 指定日期补签
+
+移动端使用 `client.doMakeupCheckin(user.getUid(), status.dailyId(), date)`，其中 `date` 为 `java.time.LocalDate`，指定要补签的完整日历日期。提交前可检查补签额度及签到记录，服务端决定该日期能否补签。成功时返回 `JmDailyCheckInResult`，回执未提供的奖励数值为 `null`。
+
 ### 状态字段
 
 | 字段 | 含义 |
@@ -62,9 +66,17 @@ JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyI
 ## 签到历史
 
 ```java
-// 获取可筛选的年份选项
-List options = client.getDailyCheckInOptions(user.getUid());
-
-// 按年份筛选签到记录
-List records = client.filterDailyCheckInList("2025");
+List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
+if (!options.isEmpty()) {
+    // 以服务端返回的第一个年份为例
+    String year = options.get(0).title();
+    List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(year);
+    for (JmDailyCheckInMonth item : months) {
+        System.out.printf("%s 年 %s 月（ID %s）%n", item.year(), item.month(), item.id());
+    }
+}
 ```
+
+两个列表均保留服务端顺序。月份条目的 `id`、`year`、`month` 保留字符串原文，`img` 未提供时为 `null`。旧代码若按 `Map` 读取元素，升级后请改用模型访问器，例如 `option.title()` 或 `option.getTitle()`。
+
+筛选条件为 `null` 或空白时抛出 `IllegalArgumentException`。仅服务端明确返回 `list: []` 时得到空列表。业务错误抛出 `ResponseException`，缺少响应数据或列表结构异常时抛出 `ParseResponseException`，解码异常会向调用方传递。

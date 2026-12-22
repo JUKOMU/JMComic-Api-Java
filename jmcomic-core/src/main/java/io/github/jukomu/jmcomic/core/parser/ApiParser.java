@@ -1,10 +1,6 @@
 package io.github.jukomu.jmcomic.core.parser;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
-import com.google.gson.JsonParser;
+import com.google.gson.*;
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException;
 import io.github.jukomu.jmcomic.api.exception.ResponseException;
 import io.github.jukomu.jmcomic.api.model.*;
@@ -529,7 +525,7 @@ public final class ApiParser {
      * 解析移动端连载列表，按服务端返回的总条数计算总页数。
      * 空数组和明确的无资料提示表示空页，其他业务错误和异常结构均视为解析失败。
      *
-     * @param jsonStr 连载列表的 JSON 数据
+     * @param jsonStr     连载列表的 JSON 数据
      * @param currentPage 从 1 开始的请求页码
      * @return 保留请求页码的连载列表
      * @throws ParseResponseException 接口返回其他错误或列表数据格式异常
@@ -739,6 +735,79 @@ public final class ApiParser {
     }
 
     /**
+     * 解析标签屏蔽表单，分别保留服务端已保存的选择和各标签的屏蔽标记。
+     */
+    public static JmTagBlockStatus parseTagBlockStatus(String json) {
+        JsonObject root = parseActionData(json, "读取标签屏蔽设置");
+        List<String> saved = new ArrayList<>();
+        List<JmTagBlock> tags = new ArrayList<>();
+        try {
+            if (!root.has("saved_tags") || !root.has("tag_list") || !root.has("level")) {
+                throw new ParseResponseException("标签屏蔽表单缺少选择、标签列表或用户等级");
+            }
+            for (JsonElement item : root.get("saved_tags").getAsJsonArray()) {
+                saved.add(tagName(item));
+            }
+            for (JsonElement item : root.get("tag_list").getAsJsonArray()) {
+                JsonObject node = item.getAsJsonObject();
+                tags.add(new JmTagBlock(tagName(node.get("tag")), tagFlag(node, "blocked")));
+            }
+            return new JmTagBlockStatus(tagFlag(root, "editable"), tagFlag(root, "unlocked"),
+                    Integer.parseInt(root.get("level").getAsString()), tagFlag(root, "level_ok"),
+                    getString(root, "lock_reason"), getString(root, "last_confirm_at"),
+                    getString(root, "next_editable_at"), getString(root, "confirm_next_preview"),
+                    getString(root, "updated_at_display"), saved, tags);
+        } catch (IllegalStateException | NumberFormatException | UnsupportedOperationException e) {
+            throw new ParseResponseException("标签屏蔽表单格式异常", e);
+        }
+    }
+
+    /**
+     * 屏蔽选择中的标签必须是非空文本，避免将损坏的选择当成空列表。
+     */
+    private static String tagName(JsonElement value) {
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
+                || StringUtils.isBlank(value.getAsString())) {
+            throw new ParseResponseException("屏蔽标签名称无效");
+        }
+        return value.getAsString();
+    }
+
+    /**
+     * 表单权限和标签状态可能使用布尔值或 0、1 表示。
+     */
+    private static boolean tagFlag(JsonObject node, String field) {
+        String value = getString(node, field);
+        if ("1".equals(value) || "true".equals(value)) return true;
+        if ("0".equals(value) || "false".equals(value)) return false;
+        throw new ParseResponseException("标签屏蔽状态无效: " + field);
+    }
+
+    /**
+     * 校验解码后的业务错误，允许仅返回数据的查询省略状态。
+     */
+    public static JsonObject parseActionData(String json, String action) {
+        if (StringUtils.isBlank(json)) {
+            throw new ParseResponseException(action + "响应为空");
+        }
+        JsonObject data;
+        try {
+            data = JsonParser.parseString(json).getAsJsonObject();
+        } catch (JsonParseException | IllegalStateException e) {
+            throw new ParseResponseException(action + "响应格式异常", e);
+        }
+        String error = StringUtils.firstNonBlank(optString(data, "error", null), optString(data, "errorMsg", null));
+        String status = optString(data, "status", null);
+        String code = optString(data, "code", null);
+        boolean failed = status != null && !"ok".equalsIgnoreCase(status)
+                && !"success".equalsIgnoreCase(status) && !"1".equals(status);
+        if (error != null || failed || (code != null && !"200".equals(code))) {
+            throw new ResponseException(StringUtils.firstNonBlank(error, optString(data, "msg", null), action + "失败"));
+        }
+        return data;
+    }
+
+    /**
      * 解析分类列表的API JSON响应。
      * 该接口返回结构为 {"categories": [...], "blocks": [...]}。
      *
@@ -818,9 +887,8 @@ public final class ApiParser {
      * @return 一个 JmFavoritePage 对象。
      */
     public static JmFavoritePage parseFavoritePage(String jsonStr, FavoriteQuery query) {
+        JsonObject jsonObject = parseActionData(jsonStr, "获取收藏列表");
         try {
-            JsonObject jsonObject = JsonParser.parseString(jsonStr).getAsJsonObject();
-
             int totalItems = 0;
             if (jsonObject.has("total") && !jsonObject.get("total").isJsonNull()) {
                 totalItems = jsonObject.get("total").getAsInt();
@@ -866,7 +934,7 @@ public final class ApiParser {
             List<JmAlbumMeta> content = parseAlbumMetaList(listArray);
 
             return new JmFavoritePage(folderList.get(String.valueOf(query.getFolderId())), query.getFolderId(), query.getPage(), totalItems, totalPages, content, folderList);
-        } catch (Exception e) {
+        } catch (IllegalStateException | NumberFormatException | ClassCastException | UnsupportedOperationException e) {
             throw new ParseResponseException("Failed to parse favorite API JSON", e);
         }
     }
@@ -2204,7 +2272,7 @@ public final class ApiParser {
      * @return 当前活动及签到记录
      */
     public static JmDailyCheckInStatus parseDailyStatus(String json) {
-        JsonObject root = parseDailyResponse(json);
+        JsonObject root = parseActionData(json, "签到");
         Integer dailyId = parseDailyInteger(optString(root, "daily_id", null), "daily_id");
         if (dailyId == null) {
             throw new ParseResponseException("签到状态缺少 daily_id");
@@ -2244,18 +2312,19 @@ public final class ApiParser {
     }
 
     /**
-     * 解析每日签到回执。仅在消息明确表示成功时返回结果。
+     * 解析今日签到和补签回执。仅在消息明确表示成功时返回结果。
      *
      * @param json 解码后的签到回执 JSON
      * @return 原始消息及本次奖励
      */
     public static JmDailyCheckInResult parseDailyCheckInResult(String json) {
-        String msg = requiredDailyString(parseDailyResponse(json), "msg");
+        String msg = requiredDailyString(parseActionData(json, "签到"), "msg");
         String text = msg.trim();
-        if (text.contains("已签到过")) {
+        if (text.contains("已签到过") || text.contains("已经签到过") || text.contains("已經簽到過")) {
             throw new ResponseException("签到失败: " + msg);
         }
-        if ("签到成功".equals(text)) {
+        if ("签到成功".equals(text) || "簽到成功".equals(text) || "补签成功".equals(text)
+                || "補簽成功".equals(text) || "補簽成功！獲得經驗".equals(text) || "补签成功！获得经验".equals(text)) {
             return new JmDailyCheckInResult(msg, null, null);
         }
         Matcher reward = DAILY_REWARD.matcher(text);
@@ -2266,22 +2335,52 @@ public final class ApiParser {
                 parseDailyInteger(reward.group(2), "EXP"));
     }
 
-    // 外层 code 为 200 时，解码后的 data 仍可能只包含业务错误。
-    private static JsonObject parseDailyResponse(String json) {
-        if (StringUtils.isBlank(json)) {
-            throw new ParseResponseException("签到响应为空");
+    /**
+     * 解析签到历史的年份选项，保留用于后续筛选的标题原文及顺序。
+     */
+    public static List<JmDailyCheckInOption> parseDailyCheckInOptions(String json) {
+        JsonObject root = parseActionData(json, "获取签到年份选项");
+        JsonElement list = root.get("list");
+        if (list == null || !list.isJsonArray()) {
+            throw new ParseResponseException("签到年份选项缺少有效的 list");
         }
-        JsonObject root;
-        try {
-            root = JsonParser.parseString(json).getAsJsonObject();
-        } catch (JsonParseException | IllegalStateException e) {
-            throw new ParseResponseException("签到响应格式异常", e);
+        List<JmDailyCheckInOption> options = new ArrayList<>();
+        for (JsonElement item : list.getAsJsonArray()) {
+            if (!item.isJsonObject()) {
+                throw new ParseResponseException("签到年份选项格式异常");
+            }
+            options.add(new JmDailyCheckInOption(requiredDailyString(item.getAsJsonObject(), "title")));
         }
-        String error = optString(root, "error", null);
-        if (StringUtils.isNotBlank(error)) {
-            throw new ResponseException(error);
+        return options;
+    }
+
+    /**
+     * 解析签到月份列表，图片字段缺失或为 null 时保留空值。
+     */
+    public static List<JmDailyCheckInMonth> parseDailyCheckInMonths(String json) {
+        JsonObject root = parseActionData(json, "获取签到月份列表");
+        JsonElement list = root.get("list");
+        if (list == null || !list.isJsonArray()) {
+            throw new ParseResponseException("签到月份列表缺少有效的 list");
         }
-        return root;
+        List<JmDailyCheckInMonth> months = new ArrayList<>();
+        for (JsonElement item : list.getAsJsonArray()) {
+            if (!item.isJsonObject()) {
+                throw new ParseResponseException("签到月份条目格式异常");
+            }
+            JsonObject month = item.getAsJsonObject();
+            JsonElement img = month.get("img");
+            String image = null;
+            if (img != null && !img.isJsonNull()) {
+                if (!img.isJsonPrimitive() || !img.getAsJsonPrimitive().isString()) {
+                    throw new ParseResponseException("签到月份条目的 img 必须是字符串或 null");
+                }
+                image = img.getAsString();
+            }
+            months.add(new JmDailyCheckInMonth(requiredDailyString(month, "id"),
+                    requiredDailyString(month, "year"), requiredDailyString(month, "month"), image));
+        }
+        return months;
     }
 
     private static String requiredDailyString(JsonObject obj, String field) {
@@ -2337,37 +2436,34 @@ public final class ApiParser {
      */
     public static JmWeeklyPicksList parseWeeklyList(String json) {
         try {
-            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            JsonObject root = parseActionData(json, "获取每周必看目录");
+            if (!root.has("categories") || !root.has("type")) {
+                throw new ParseResponseException("每周必看目录缺少期数或分栏");
+            }
 
             List<JmWeeklyPicksCategory> categories = new ArrayList<>();
-            if (root.has("categories") && root.get("categories").isJsonArray()) {
-                JsonArray catArray = root.getAsJsonArray("categories");
-                for (JsonElement elem : catArray) {
-                    JsonObject node = elem.getAsJsonObject();
-                    categories.add(new JmWeeklyPicksCategory(
-                            optString(node, "id", ""),
-                            optString(node, "title", ""),
-                            optString(node, "time", "")
-                    ));
-                }
+            for (JsonElement elem : root.get("categories").getAsJsonArray()) {
+                JsonObject node = elem.getAsJsonObject();
+                categories.add(new JmWeeklyPicksCategory(
+                        optString(node, "id", ""),
+                        optString(node, "title", ""),
+                        optString(node, "time", "")
+                ));
             }
 
             List<JmWeeklyPicksType> type = new ArrayList<>();
-            if (root.has("type") && root.get("type").isJsonArray()) {
-                JsonArray typeArray = root.getAsJsonArray("type");
-                for (JsonElement elem : typeArray) {
-                    JsonObject node = elem.getAsJsonObject();
-                    type.add(new JmWeeklyPicksType(
-                            optString(node, "id", ""),
-                            optString(node, "title", "")
-                    ));
+            for (JsonElement elem : root.get("type").getAsJsonArray()) {
+                JsonObject node = elem.getAsJsonObject();
+                String id = getString(node, "id");
+                String title = getString(node, "title");
+                // 空标题为占位分栏，保留服务端后续提供的有效分栏。
+                if (StringUtils.isNotBlank(id) && StringUtils.isNotBlank(title)) {
+                    type.add(new JmWeeklyPicksType(id, title));
                 }
             }
 
             return new JmWeeklyPicksList(categories, type);
-        } catch (ParseResponseException e) {
-            throw e;
-        } catch (Exception e) {
+        } catch (IllegalStateException | UnsupportedOperationException e) {
             throw new ParseResponseException("Failed to parse weekly list API JSON", e);
         }
     }
@@ -2375,26 +2471,23 @@ public final class ApiParser {
     /**
      * 解析每周必看筛选API JSON响应（{total, list}）
      *
-     * @param json 原始JSON字符串
-     * @return JmWeeklyPicksDetail 对象
+     * @param json        原始JSON字符串
+     * @param currentPage 请求的页码
+     * @return 每周必看当前页，空页仍保留服务端总数
      */
-    public static JmWeeklyPicksDetail parseWeeklyDetail(String json) {
+    public static JmWeeklyPicksDetail parseWeeklyDetail(String json, int currentPage) {
         try {
-            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
-
-            int total = root.has("total") && !root.get("total").isJsonNull()
-                    ? root.get("total").getAsInt()
-                    : 0;
-
-            JsonArray listArray = root.has("list") && root.get("list").isJsonArray()
-                    ? root.getAsJsonArray("list")
-                    : new JsonArray();
-            List<JmAlbumMeta> list = parseAlbumMetaList(listArray);
-
-            return new JmWeeklyPicksDetail(total, list);
-        } catch (ParseResponseException e) {
-            throw e;
-        } catch (Exception e) {
+            JsonObject root = parseActionData(json, "获取每周必看详情");
+            if (!root.has("list") || !root.has("total") || !root.get("total").isJsonPrimitive()) {
+                throw new ParseResponseException("每周必看详情缺少列表或总数");
+            }
+            int total = Integer.parseInt(root.get("total").getAsString());
+            if (total < 0) {
+                throw new ParseResponseException("每周必看总数不能为负数");
+            }
+            List<JmAlbumMeta> items = parseAlbumMetaList(root.get("list").getAsJsonArray());
+            return new JmWeeklyPicksDetail(total, currentPage, items);
+        } catch (IllegalStateException | NumberFormatException | ClassCastException | UnsupportedOperationException e) {
             throw new ParseResponseException("Failed to parse weekly detail API JSON", e);
         }
     }

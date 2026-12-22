@@ -16,6 +16,8 @@ public final class SearchQuery {
     private final String searchQuery;
     private final OrderBy orderBy;
     private final TimeOption timeOption;
+    private final Integer year;
+    private final Integer month;
     private final Category category;
     private final SubCategory subCategory;
     private final int page;
@@ -25,6 +27,14 @@ public final class SearchQuery {
         this.searchQuery = Objects.requireNonNull(builder.text, "Search query text cannot be null");
         this.orderBy = Objects.requireNonNull(builder.orderBy, "Order by cannot be null");
         this.timeOption = Objects.requireNonNull(builder.timeOption, "Time option cannot be null");
+        if (builder.year != null && builder.year < 1) {
+            throw new IllegalArgumentException("搜索年份必须为正整数");
+        }
+        if (builder.month != null && (builder.month < 1 || builder.month > 12)) {
+            throw new IllegalArgumentException("搜索月份必须在 1 至 12 之间");
+        }
+        this.year = builder.year;
+        this.month = builder.month;
         this.category = Objects.requireNonNull(builder.category, "Category cannot be null");
         this.subCategory = builder.subCategory;
         if (builder.page < 1) {
@@ -70,6 +80,20 @@ public final class SearchQuery {
     }
 
     /**
+     * 移动端搜索年份，未指定时为 null。
+     */
+    public Integer getYear() {
+        return year;
+    }
+
+    /**
+     * 移动端搜索月份，未指定时为 null。
+     */
+    public Integer getMonth() {
+        return month;
+    }
+
+    /**
      * 获取主分类
      *
      * @return 主分类枚举
@@ -104,6 +128,8 @@ public final class SearchQuery {
         private String text = "";
         private OrderBy orderBy = OrderBy.LATEST;
         private TimeOption timeOption = TimeOption.ALL;
+        private Integer year;
+        private Integer month;
         private Category category = Category.ALL;
         private SubCategory subCategory = null;
         private int page = 1;
@@ -145,6 +171,22 @@ public final class SearchQuery {
          */
         public Builder time(TimeOption timeOption) {
             this.timeOption = timeOption;
+            return this;
+        }
+
+        /**
+         * 设置移动端搜索年份，可单独指定，不影响分类筛选。
+         */
+        public Builder year(int year) {
+            this.year = year;
+            return this;
+        }
+
+        /**
+         * 设置移动端搜索月份（1 至 12），与年份分别提交。
+         */
+        public Builder month(int month) {
+            this.month = month;
             return this;
         }
 

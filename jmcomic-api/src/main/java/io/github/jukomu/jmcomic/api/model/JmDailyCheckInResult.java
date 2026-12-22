@@ -1,7 +1,7 @@
 package io.github.jukomu.jmcomic.api.model;
 
 /**
- * 每日签到成功回执。
+ * 今日签到和指定日期补签的成功回执。
  *
  * @param msg  服务端原始消息
  * @param coin 本次获得的金币，回执未提供时为 null

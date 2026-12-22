@@ -9,13 +9,11 @@ import java.util.List;
  * @Date: 2026/04/28
  */
 public record JmWeeklyPicksDetail(
-        /*
-          结果总数
-         */
+        /* 结果总数 */
         int total,
-        /*
-          本子摘要信息列表
-         */
+        /* 请求的页码，从 1 开始 */
+        int currentPage,
+        /* 本子摘要信息列表 */
         List<JmAlbumMeta> list
 ) {
 
@@ -26,6 +24,13 @@ public record JmWeeklyPicksDetail(
      */
     public int getTotal() {
         return total;
+    }
+
+    /**
+     * 获取当前页码。
+     */
+    public int getCurrentPage() {
+        return currentPage;
     }
 
     /**

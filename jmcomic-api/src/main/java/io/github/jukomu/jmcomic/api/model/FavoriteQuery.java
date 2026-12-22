@@ -1,5 +1,9 @@
 package io.github.jukomu.jmcomic.api.model;
 
+import io.github.jukomu.jmcomic.api.enums.FavoriteOrderBy;
+
+import java.util.Objects;
+
 /**
  * @author JUKOMU
  * @Description: 封装收藏夹查询的所有参数
@@ -9,8 +13,10 @@ package io.github.jukomu.jmcomic.api.model;
 public final class FavoriteQuery {
     private final int folderId;
     private final int page;
+    private final FavoriteOrderBy orderBy;
 
     private FavoriteQuery(Builder builder) {
+        this.orderBy = Objects.requireNonNull(builder.orderBy, "收藏排序不能为空");
         if (builder.folderId < 0) {
             this.folderId = 0;
         } else {
@@ -43,11 +49,27 @@ public final class FavoriteQuery {
     }
 
     /**
-     * 用于创建 SearchQuery 实例的 Builder
+     * 获取移动端收藏列表的排序方式。
+     */
+    public FavoriteOrderBy getOrderBy() {
+        return orderBy;
+    }
+
+    /**
+     * 用于创建收藏查询的构建器。
      */
     public static class Builder {
         private int folderId = 0;
         private int page = 1;
+        private FavoriteOrderBy orderBy = FavoriteOrderBy.FAVORITE_TIME;
+
+        /**
+         * 设置移动端收藏排序，默认按收藏时间倒序。
+         */
+        public Builder orderBy(FavoriteOrderBy orderBy) {
+            this.orderBy = orderBy;
+            return this;
+        }
 
         /**
          * 设置收藏夹ID
