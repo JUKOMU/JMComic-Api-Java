@@ -18,7 +18,7 @@ jmcomic-sample       jmcomic-android-support
 <dependency>
     <groupId>io.github.jukomu</groupId>
     <artifactId>jmcomic-api</artifactId>
-    <version>v1.1.15</version>
+    <version>v2.0.0</version>
 </dependency>
 ```
 
@@ -35,7 +35,7 @@ jmcomic-sample       jmcomic-android-support
 <dependency>
     <groupId>io.github.jukomu</groupId>
     <artifactId>jmcomic-core</artifactId>
-    <version>v1.1.15</version>
+    <version>v2.0.0</version>
 </dependency>
 ```
 
@@ -49,7 +49,7 @@ jmcomic-sample       jmcomic-android-support
 <dependency>
     <groupId>io.github.jukomu</groupId>
     <artifactId>jmcomic-core</artifactId>
-    <version>v1.1.15</version>
+    <version>v2.0.0</version>
     <exclusions>
         <exclusion>
             <groupId>org.jsoup</groupId>
