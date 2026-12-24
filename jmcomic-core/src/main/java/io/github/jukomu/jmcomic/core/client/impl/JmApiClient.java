@@ -1532,11 +1532,21 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     // == 小说子系统实现 ==
 
     @Override
-    public JmNovelPage getNovelList(String order, int page) {
+    public JmNovelPage getNovelList(OrderBy order, TimeOption timeOption) {
+        // 缺少参数时使用默认值
+        if (order == null) {
+            order = OrderBy.LATEST;
+        }
+        if (timeOption == null) {
+            timeOption = TimeOption.ALL;
+        }
+        if (order == OrderBy.OLDEST) {
+            throw new IllegalArgumentException("Order can not be 'old'");
+        }
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_NOVEL_LIST)
-                .addQueryParameter("o", order != null ? order : "")
-                .addQueryParameter("t", String.valueOf(Instant.now().getEpochSecond()))
+                .addQueryParameter("o", order.getValue())
+                .addQueryParameter("t", timeOption.getValue())
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);

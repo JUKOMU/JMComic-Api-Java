@@ -712,7 +712,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     // == 小说 + 创作者（暂不实现，用 JmApiClient） ==
 
     @Override
-    public JmNovelPage getNovelList(String order, int page) {
+    public JmNovelPage getNovelList(OrderBy order, TimeOption timeOption) {
         throw new UnsupportedOperationException("Get novel list via HTML client is not currently supported. Use JmApiClient instead.");
     }
 
