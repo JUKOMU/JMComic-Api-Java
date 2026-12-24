@@ -593,12 +593,10 @@ public final class ApiParser {
             JsonArray array = JsonParser.parseString(jsonStr).getAsJsonArray();
             List<JmAlbumMeta> list = parseAlbumMetaList(array);
             int totalItems = list.size();
-            int totalPages = totalItems == 0
-                    ? 0
-                    : (int) Math.ceil((double) totalItems / JmConstants.PAGE_SIZE_SEARCH);
+            int totalPages = currentPage;
             // 当返回数据量等于页大小时，至少多给一页，让调用方知道可能还有更多
             if (totalItems >= JmConstants.PAGE_SIZE_SEARCH) {
-                totalPages = Math.max(totalPages, currentPage + 1);
+                totalPages++;
             }
             return new JmSearchPage(currentPage, totalItems, totalPages, list);
         } catch (Exception e) {
