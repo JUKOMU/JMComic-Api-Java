@@ -55,6 +55,11 @@ public final class ApiParser {
                 addTime = StringUtils.defaultIfBlank(jsonObject.get("addtime").getAsString(), "");
             }
 
+            int pageCount = 0;
+            if (jsonObject.has("total_photos") && !jsonObject.get("total_photos").isJsonNull()) {
+                pageCount = jsonObject.get("total_photos").getAsInt();
+            }
+
             String description = "";
             if (jsonObject.has("description") && !jsonObject.get("description").isJsonNull()) {
                 description = StringUtils.defaultIfBlank(jsonObject.get("description").getAsString(), "");
@@ -70,9 +75,9 @@ public final class ApiParser {
                 totalViews = StringUtils.defaultIfBlank(jsonObject.get("total_views").getAsString(), "0");
             }
 
-            int comment_total = 0;
+            int commentTotal = 0;
             if (jsonObject.has("comment_total") && !jsonObject.get("comment_total").isJsonNull()) {
-                comment_total = jsonObject.get("comment_total").getAsInt();
+                commentTotal = jsonObject.get("comment_total").getAsInt();
             }
 
             List<String> authors = new ArrayList<>();
@@ -145,10 +150,10 @@ public final class ApiParser {
                     description,
                     "0", // API Album 响应中没有 scramble_id，使用默认值
                     addTime,
-                    0,   // API Album 响应中没有 page_count
+                    pageCount,
                     likes,
                     totalViews,
-                    comment_total,
+                    commentTotal,
                     image,
                     parseCategoryMeta(jsonObject, "category"),
                     parseCategoryMeta(jsonObject, "category_sub"),
@@ -159,6 +164,7 @@ public final class ApiParser {
                     relatedAlbums,
                     photoMetas,
                     seriesId,
+                    "", // real_link 似乎总是为空
                     isFavorite,
                     liked,
                     isAids,
@@ -254,6 +260,7 @@ public final class ApiParser {
                     Collections.emptyList(), // relatedAlbums
                     photoMetas,
                     seriesId,
+                    "",
                     isFavorite,
                     liked,
                     false,           // isAids — comic_read 不提供
