@@ -703,7 +703,7 @@ public final class ApiParser {
 
             int totalPages = (totalItems == 0)
                     ? 0
-                    : (int) Math.ceil((double) totalItems / JmConstants.PAGE_SIZE_SEARCH);
+                    : (int) Math.ceil((double) totalItems / JmConstants.PAGE_SIZE_PROMOTE);
 
             JsonArray listArray = jsonObject.has("list") && jsonObject.get("list").isJsonArray()
                     ? jsonObject.getAsJsonArray("list")
