@@ -58,7 +58,7 @@
 
 | 类 | 说明 |
 |----|------|
-| `JmNovelPage` | 小说列表分页 |
+| `JmNovelPage` | 小说列表 |
 | `JmNovelMeta` | 小说简要信息 |
 | `JmNovelDetail` | 小说详情 |
 | `JmNovelChapter` | 小说章节内容 |

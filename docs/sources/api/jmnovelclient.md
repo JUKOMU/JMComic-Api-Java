@@ -6,7 +6,7 @@
 
 | 方法 | 返回类型 | 说明 |
 |------|----------|------|
-| `getNovelList(String, int)` | `JmNovelPage` | 获取小说列表 |
+| `getNovelList(OrderBy order, TimeOption timeOption)` | `JmNovelPage` | 获取小说列表 |
 | `getNovelDetail(String)` | `JmNovelDetail` | 获取小说详情 |
 | `getNovelChapter(String, String)` | `JmNovelChapter` | 获取章节内容 |
 | `searchNovels(String)` | `JmNovelPage` | 搜索小说 |
@@ -15,9 +15,11 @@
 
 ## 使用示例
 
+`getNovelList` 不接收页码。两个参数分别传入 `null` 时，默认使用 `OrderBy.LATEST` 和 `TimeOption.ALL`。小说按章节数排序时使用 `OrderBy.MOST_IMAGES`，传入 `OrderBy.OLDEST` 会抛出 `IllegalArgumentException`。详见[小说列表参数](../features/novel.md#获取小说列表)。
+
 ```java
-// 获取小说列表
-JmNovelPage novels = client.getNovelList("mr", 1);
+// 查询全部时间范围内的小说，按最新排序
+JmNovelPage novels = client.getNovelList(OrderBy.LATEST, TimeOption.ALL);
 
 // 获取小说详情
 JmNovelDetail detail = client.getNovelDetail("novelId");

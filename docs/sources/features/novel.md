@@ -2,8 +2,12 @@
 
 ## 获取小说列表
 
+移动端客户端按排序方式和时间范围获取小说列表，无需传入页码。
+
 ```java
-JmNovelPage novels = client.getNovelList("mr", 1);
+// 查看本周浏览量最高的小说
+JmNovelPage novels = client.getNovelList(OrderBy.MOST_VIEWED, TimeOption.WEEK);
+System.out.println("小说总数: " + novels.total());
 novels.getList().forEach(n ->
         System.out.printf("[%s] %s%n", n.id(), n.name()));
 ```
