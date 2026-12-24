@@ -462,13 +462,23 @@ public final class ApiParser {
             } else {
                 throw new ParseResponseException("Unsupported image element format in images array: " + item);
             }
+            // 若为完整链接则提取文件名
+            String[] parts = filename.split("/photos/" + photoId + "/", 2);
+            filename = parts.length > 1 ? parts[1] : filename;
+            // 提取查询参数
+            String queryParams = null;
+            int queryIndex = filename.indexOf('?');
+            if (queryIndex >= 0) {
+                queryParams = filename.substring(queryIndex + 1);
+                filename = filename.substring(0, queryIndex);
+            }
             String url = String.format("%s%s/media/photos/%s/%s", JmConstants.PROTOCOL_HTTPS, imageDomain, photoId, filename);
             images.add(new JmImage(
                     photoId,
                     scrambleId,
                     filename,
                     url,
-                    null, // API的图片URL通常没有查询参数
+                    queryParams, // API的图片URL通常没有查询参数
                     sortOrder++
             ));
         }
