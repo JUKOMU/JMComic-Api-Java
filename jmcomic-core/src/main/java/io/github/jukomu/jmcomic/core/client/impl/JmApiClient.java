@@ -1257,10 +1257,9 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     // == 历史/推荐/标签/分类 ==
 
     @Override
-    public List<JmAlbumMeta> getWatchHistory(int page) {
+    public List<JmAlbumMeta> getWatchHistory() {
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_HISTORY_LIST)
-                .addQueryParameter("page", String.valueOf(page))
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
