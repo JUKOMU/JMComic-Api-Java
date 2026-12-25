@@ -15,7 +15,7 @@
 
 ## 使用示例
 
-`getNovelList` 不接收页码。两个参数分别传入 `null` 时，默认使用 `OrderBy.LATEST` 和 `TimeOption.ALL`。小说按章节数排序时使用 `OrderBy.MOST_IMAGES`，传入 `OrderBy.OLDEST` 会抛出 `IllegalArgumentException`。详见[小说列表参数](../features/novel.md#获取小说列表)。
+`getNovelList` 不接收页码。两个参数分别传入 `null` 时，默认使用 `OrderBy.LATEST` 和 `TimeOption.ALL`。小说按章节数排序时使用 `OrderBy.MOST_IMAGES`，传入 `OrderBy.OLDEST` 会抛出 `IllegalArgumentException`。详见[小说列表查询示例](../features/novel.md#get-novel-list)。
 
 ```java
 // 查询全部时间范围内的小说，按最新排序
