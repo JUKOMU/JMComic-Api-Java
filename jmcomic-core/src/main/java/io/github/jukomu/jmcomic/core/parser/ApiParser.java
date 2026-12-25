@@ -765,7 +765,7 @@ public final class ApiParser {
             }
             for (JsonElement item : root.get("tag_list").getAsJsonArray()) {
                 JsonObject node = item.getAsJsonObject();
-                tags.add(new JmTagBlock(tagName(node.get("tag")), tagFlag(node, "blocked")));
+                tags.add(new JmTagBlock(tagName(node.get("tag")), tagName(node.get("tag_label")), tagFlag(node, "blocked")));
             }
             return new JmTagBlockStatus(tagFlag(root, "editable"), tagFlag(root, "unlocked"),
                     Integer.parseInt(root.get("level").getAsString()), tagFlag(root, "level_ok"),
