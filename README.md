@@ -431,7 +431,7 @@ if (!options.isEmpty()) {
 
 ```java
 // 获取小说列表
-JmNovelPage novels = client.getNovelList("mr", 1);
+JmNovelPage novels = client.getNovelList(OrderBy.LATEST, TimeOption.ALL);
 
 // 获取小说详情
 JmNovelDetail detail = client.getNovelDetail("novelId");
@@ -491,7 +491,7 @@ client.setAlbumSertracking("albumId");
 boolean isTracking = client.getAlbumSertracking("albumId");
 
 // 浏览历史
-List<JmAlbumMeta> history = client.getWatchHistory(1);
+List<JmAlbumMeta> history = client.getWatchHistory();
 client.deleteWatchHistory("albumId");
 ```
 

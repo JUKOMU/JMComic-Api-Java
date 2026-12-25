@@ -302,12 +302,11 @@ public interface JmClient {
     // == 浏览历史 ==
 
     /**
-     * 获取观看历史
+     * 获取观看历史, 服务器保留最近20条
      *
-     * @param page 页码（从1开始）
      * @return 观看历史列表
      */
-    List<JmAlbumMeta> getWatchHistory(int page);
+    List<JmAlbumMeta> getWatchHistory();
 
     /**
      * 删除观看历史记录

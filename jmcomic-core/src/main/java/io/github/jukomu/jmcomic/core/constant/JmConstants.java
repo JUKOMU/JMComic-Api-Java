@@ -22,6 +22,7 @@ public final class JmConstants {
     public static final int PAGE_SIZE_SEARCH = 80;
     public static final int PAGE_SIZE_SERIALIZATION = 40;
     public static final int PAGE_SIZE_FAVORITE = 20;
+    public static final int PAGE_SIZE_PROMOTE = 27;
 
     // == 网络与协议 ==
     public static final String PROTOCOL_HTTPS = "https://";

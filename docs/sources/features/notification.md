@@ -49,7 +49,7 @@ boolean isTracking = client.getAlbumSertracking("albumId");
 
 ```java
 // 获取历史
-List<JmAlbumMeta> history = client.getWatchHistory(1);
+List<JmAlbumMeta> history = client.getWatchHistory();
 
 // 删除某条历史
 client.deleteWatchHistory("albumId");

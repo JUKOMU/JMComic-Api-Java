@@ -39,7 +39,7 @@
 | `FavoriteQuery` | 收藏查询条件（Builder） |
 | `JmFavoriteFolderResult` | 文件夹操作结果 |
 | `JmTagFavorite` | 收藏标签 |
-| `JmTagBlock` | 标签名称及屏蔽标记 |
+| `JmTagBlock` | 标签名称、展示名及屏蔽标记 |
 | `JmTagBlockStatus` | 账号屏蔽设置、可选标签、等级和冷却信息 |
 
 ## 用户与签到
@@ -58,7 +58,7 @@
 
 | 类 | 说明 |
 |----|------|
-| `JmNovelPage` | 小说列表分页 |
+| `JmNovelPage` | 小说列表 |
 | `JmNovelMeta` | 小说简要信息 |
 | `JmNovelDetail` | 小说详情 |
 | `JmNovelChapter` | 小说章节内容 |

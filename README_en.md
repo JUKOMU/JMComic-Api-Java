@@ -426,7 +426,7 @@ if (!options.isEmpty()) {
 
 ```java
 // Get novel list
-JmNovelPage novels = client.getNovelList("mr", 1);
+JmNovelPage novels = client.getNovelList(OrderBy.LATEST, TimeOption.ALL);
 
 // Get novel detail
 JmNovelDetail detail = client.getNovelDetail("novelId");
@@ -486,7 +486,7 @@ client.setAlbumSertracking("albumId");
 boolean isTracking = client.getAlbumSertracking("albumId");
 
 // Watch history
-List<JmAlbumMeta> history = client.getWatchHistory(1);
+List<JmAlbumMeta> history = client.getWatchHistory();
 client.deleteWatchHistory("albumId");
 ```
 

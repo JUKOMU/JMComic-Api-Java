@@ -6,6 +6,7 @@
 JmAlbum album = client.getAlbum("540709");
 System.out.println("标题: " + album.title());
 System.out.println("作者: " + album.authors());
+System.out.println("总页数: " + album.pageCount());
 System.out.println("章节数: " + album.photoMetas().size());
 
 // 遍历章节

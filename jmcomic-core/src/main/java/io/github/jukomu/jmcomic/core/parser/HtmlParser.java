@@ -95,6 +95,7 @@ public final class HtmlParser {
                 // 章节列表
                 parsePhotoMetas(doc, id),
                 "0",                  // seriesId
+                "",
                 parseFavorite(doc, id), // isFavorite
                 parseLiked(doc, id),    // liked
                 false,                // isAids

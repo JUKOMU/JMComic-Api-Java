@@ -87,6 +87,10 @@ public record JmAlbum(
          */
         String seriesId,
         /*
+          实际链接
+         */
+        String realLink,
+        /*
           当前用户是否已收藏该本子。
          */
         boolean isFavorite,
@@ -280,6 +284,15 @@ public record JmAlbum(
      */
     public String getSeriesId() {
         return seriesId;
+    }
+
+    /**
+     * 获取实际链接
+     *
+     * @return 实际链接
+     */
+    public String getRealLink() {
+        return realLink;
     }
 
     /**

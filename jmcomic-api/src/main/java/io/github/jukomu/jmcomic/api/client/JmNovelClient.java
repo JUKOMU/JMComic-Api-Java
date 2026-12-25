@@ -1,6 +1,8 @@
 package io.github.jukomu.jmcomic.api.client;
 
 import io.github.jukomu.jmcomic.api.enums.FavoriteFolderType;
+import io.github.jukomu.jmcomic.api.enums.OrderBy;
+import io.github.jukomu.jmcomic.api.enums.TimeOption;
 import io.github.jukomu.jmcomic.api.model.*;
 
 import java.util.Map;
@@ -18,11 +20,11 @@ public interface JmNovelClient {
     /**
      * 获取小说列表
      *
-     * @param order 排序方式（如 "mr" 为最新）
-     * @param page  页码（从1开始）
+     * @param order      排序方式（"mp" 表示最多章节，不支持"old" 排序）
+     * @param timeOption 时间范围
      * @return 小说列表分页结果
      */
-    JmNovelPage getNovelList(String order, int page);
+    JmNovelPage getNovelList(OrderBy order, TimeOption timeOption);
 
     /**
      * 获取小说详情

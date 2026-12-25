@@ -40,7 +40,7 @@
 |----|------|
 | `LATEST` | 最新 |
 | `MOST_VIEWED` | 最多观看 |
-| `MOST_IMAGES` | 图片最多 |
+| `MOST_IMAGES` | 漫画按图片数从多到少排列，小说按章节数从多到少排列 |
 | `MOST_LIKED` | 最多喜欢 |
 | `OLDEST` | 最旧优先，仅用于移动端搜索 |
 

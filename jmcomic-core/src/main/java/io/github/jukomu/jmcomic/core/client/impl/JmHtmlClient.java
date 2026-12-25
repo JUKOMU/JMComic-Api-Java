@@ -579,11 +579,10 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
      * 获取观看历史
      * <p>HTML 客户端 page 参数无效
      *
-     * @param page 页码（从1开始）
      * @return 观看历史列表
      */
     @Override
-    public List<JmAlbumMeta> getWatchHistory(int page) {
+    public List<JmAlbumMeta> getWatchHistory() {
         String userName = getLoggedInUserName();
         HttpUrl.Builder urlBuilder = newHttpUrlBuilder()
                 .addPathSegment("user")
@@ -712,7 +711,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     // == 小说 + 创作者（暂不实现，用 JmApiClient） ==
 
     @Override
-    public JmNovelPage getNovelList(String order, int page) {
+    public JmNovelPage getNovelList(OrderBy order, TimeOption timeOption) {
         throw new UnsupportedOperationException("Get novel list via HTML client is not currently supported. Use JmApiClient instead.");
     }
 
