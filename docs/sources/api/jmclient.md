@@ -108,7 +108,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 
 | 方法 | 返回类型 | 说明 |
 |------|----------|------|
-| `getWatchHistory(int)` | `List<JmAlbumMeta>` | 浏览历史 |
+| `getWatchHistory()` | `List<JmAlbumMeta>` | 获取服务器保留的最近 20 条浏览历史 |
 | `deleteWatchHistory(String)` | `void` | 删除历史 |
 | `toggleAlbumLike(String)` | `void` | 切换点赞 |
 | `getTasks(String, String)` | `JmTaskList` | 任务列表 |
