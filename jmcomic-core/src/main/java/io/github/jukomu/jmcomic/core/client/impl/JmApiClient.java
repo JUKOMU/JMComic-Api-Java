@@ -1655,17 +1655,17 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     @Override
-    public JmNovelFavoritesPage getNovelFavorites(int page, String folderId, String order) {
-        HttpUrl.Builder urlBuilder = newHttpUrlBuilder()
+    public JmNovelFavoritePage getNovelFavorites(FavoriteQuery query) {
+        HttpUrl.Builder url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_NOVEL_FAVORITES)
-                .addQueryParameter("page", String.valueOf(page))
-                .addQueryParameter("o", order != null ? order : "");
-        if (folderId != null && !folderId.isEmpty()) {
-            urlBuilder.addQueryParameter("folder_id", folderId);
+                .addQueryParameter("page", String.valueOf(query.getPage()))
+                .addQueryParameter("o", query.getOrderBy().getValue());
+        if (query.getFolderId() != 0) {
+            url.addQueryParameter("folder_id", String.valueOf(query.getFolderId()));
         }
 
-        JmApiResponse jmApiResponse = executeGetRequest(urlBuilder.build(), JmConstants.APP_TOKEN_SECRET);
-        return ApiParser.parseNovelFavoritesPage(jmApiResponse.getDecodedData());
+        JmApiResponse jmApiResponse = executeGetRequest(url.build(), JmConstants.APP_TOKEN_SECRET);
+        return ApiParser.parseNovelFavoritePage(jmApiResponse.getDecodedData(), query);
     }
 
     @Override

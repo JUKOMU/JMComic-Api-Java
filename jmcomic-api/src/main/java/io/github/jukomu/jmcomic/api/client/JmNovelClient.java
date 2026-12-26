@@ -87,14 +87,12 @@ public interface JmNovelClient {
     void toggleNovelFavorite(String novelId);
 
     /**
-     * 获取小说收藏夹列表
+     * 分页获取收藏的小说。
      *
-     * @param page     页码（从1开始）
-     * @param folderId 文件夹ID
-     * @param order    排序方式
+     * @param query 收藏查询条件，收藏夹 ID 为 0 时查询全部
      * @return 小说收藏夹分页结果
      */
-    JmNovelFavoritesPage getNovelFavorites(int page, String folderId, String order);
+    JmNovelFavoritePage getNovelFavorites(FavoriteQuery query);
 
     /**
      * 管理小说收藏夹（添加/重命名/移动/删除文件夹）
