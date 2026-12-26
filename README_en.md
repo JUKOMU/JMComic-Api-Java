@@ -437,6 +437,10 @@ JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
 // Search novels
 JmNovelPage searchResult = client.searchNovels("keyword");
 
+// Get favorite novels
+JmNovelFavoritePage novelFavorites = client.getNovelFavorites(
+    new FavoriteQuery.Builder().folderId(0).page(1).build());
+
 // Novel comments
 client.postNovelComment("novelId", "Amazing!", null);
 client.replyToNovelComment("novelId", "Agreed", parentCommentId, null);
