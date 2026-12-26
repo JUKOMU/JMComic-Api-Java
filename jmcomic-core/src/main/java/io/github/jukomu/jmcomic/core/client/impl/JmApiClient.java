@@ -1864,8 +1864,12 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
-        // API 直接返回 "true"/"false" 字符串
-        return Boolean.parseBoolean(jmApiResponse.getDecodedData());
+        // 追踪状态直接返回布尔值，无需解密
+        Object data = jmApiResponse.getJson().get("data");
+        if (data instanceof Boolean tracking) {
+            return tracking;
+        }
+        throw new ParseResponseException("Invalid album tracking status");
     }
 
     @Override
