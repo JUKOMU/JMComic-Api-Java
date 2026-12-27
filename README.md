@@ -374,6 +374,9 @@ client.getComments(ForumQuery.novel("12345").page(1).build());
 
 // 获取小说某章评论
 client.getComments(ForumQuery.novelChapter("12345", "67890").page(1).build());
+
+// 获取博客评论
+client.getComments(ForumQuery.blog("blogId").page(1).build());
 ```
 
 ### 收藏管理

@@ -60,6 +60,8 @@
 | `ALL` | 全部 |
 | `MANHUA` | 漫画评论 |
 | `CHAT` | 闲聊大厅 |
+| `NOVEL` | 小说及小说章节评论 |
+| `BLOG` | 博客评论 |
 
 ## FavoriteFolderType
 

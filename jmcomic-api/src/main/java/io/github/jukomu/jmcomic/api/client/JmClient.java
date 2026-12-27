@@ -146,11 +146,11 @@ public interface JmClient {
      * <p>使用示例：
      * <pre>{@code
      *   // 获取本子评论
-     *   client.getComments(ForumQuery.album("1173049").mode("all").page(1));
+     *   client.getComments(ForumQuery.album("1173049").page(1).build());
      *   // 获取小说评论
-     *   client.getComments(ForumQuery.novel("12345").mode("manhua").page(1));
+     *   client.getComments(ForumQuery.novel("12345").page(1).build());
      *   // 获取小说某章评论
-     *   client.getComments(ForumQuery.novelChapter("12345", "67890").mode("all").page(1));
+     *   client.getComments(ForumQuery.novelChapter("12345", "67890").page(1).build());
      * }</pre>
      *
      * @param query 论坛查询参数（见 {@link ForumQuery} 静态工厂方法）

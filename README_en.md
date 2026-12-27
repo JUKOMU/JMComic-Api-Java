@@ -369,6 +369,9 @@ client.getComments(ForumQuery.novel("12345").page(1).build());
 
 // Get novel chapter comments
 client.getComments(ForumQuery.novelChapter("12345", "67890").page(1).build());
+
+// Get blog comments
+client.getComments(ForumQuery.blog("blogId").page(1).build());
 ```
 
 ### Favorite Management

@@ -9,13 +9,13 @@ import io.github.jukomu.jmcomic.api.enums.ForumMode;
  * <p>使用示例：
  * <pre>{@code
  *   // 获取本子评论
- *   client.getComments(ForumQuery.album("1173049").mode("all").page(1));
+ *   client.getComments(ForumQuery.album("1173049").mode(ForumMode.ALL).page(1).build());
  *   // 获取小说评论
- *   client.getComments(ForumQuery.novel("12345").mode("manhua").page(1));
+ *   client.getComments(ForumQuery.novel("12345").page(1).build());
  *   // 获取小说某章评论
- *   client.getComments(ForumQuery.novelChapter("12345", "67890").mode("all").page(1));
+ *   client.getComments(ForumQuery.novelChapter("12345", "67890").page(1).build());
  *   // 获取博客评论
- *   client.getComments(ForumQuery.blog("blogId").mode("all").page(1));
+ *   client.getComments(ForumQuery.blog("blogId").page(1).build());
  * }</pre>
  * @Project: jmcomic-api-java
  * @Date: 2026/4/30
@@ -38,7 +38,12 @@ public final class ForumQuery {
         this.idParam = builder.idParam;
         this.entityId = builder.entityId;
         this.chapterId = builder.chapterId;
-        this.mode = builder.mode;
+        // 小说和博客需要对应的论坛模式才能按目标 ID 筛选评论。
+        this.mode = builder.mode != null ? builder.mode : switch (idParam) {
+            case "nid" -> ForumMode.NOVEL;
+            case "bid" -> ForumMode.BLOG;
+            default -> ForumMode.ALL;
+        };
         this.page = builder.page;
     }
 
@@ -120,7 +125,7 @@ public final class ForumQuery {
         private String idParam = "aid";
         private String entityId;
         private String chapterId;
-        private ForumMode mode = ForumMode.ALL;
+        private ForumMode mode;
         private int page = 1;
 
         public Builder album(String albumId) {
@@ -152,6 +157,9 @@ public final class ForumQuery {
             return this;
         }
 
+        /**
+         * 指定评论模式。未指定时，小说及其章节使用 NOVEL，博客使用 BLOG，其他查询使用 ALL。
+         */
         public Builder mode(ForumMode mode) {
             this.mode = mode;
             return this;

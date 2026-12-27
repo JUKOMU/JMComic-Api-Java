@@ -881,75 +881,36 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
     @Override
     public JmComment postComment(String entityId, String commentText) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
-
-        RequestBody formBody = new FormBody.Builder()
-                .add("aid", entityId)
-                .add("comment", commentText)
-                .add("comment_id", "0")
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), entityId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+        return submitComment(Map.of("aid", entityId, "comment", commentText, "comment_id", "0"));
     }
 
     @Override
     public JmComment replyToComment(String entityId, String commentText, String parentCommentId) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
-
-        RequestBody formBody = new FormBody.Builder()
-                .add("aid", entityId)
-                .add("comment", commentText)
-                .add("comment_id", parentCommentId)
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), entityId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+        return submitComment(Map.of("aid", entityId, "comment", commentText, "comment_id", parentCommentId));
     }
 
     @Override
     public JmComment postBlogComment(String albumId, String blogId, String commentText) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
-
-        RequestBody formBody = new FormBody.Builder()
-                .add("aid", albumId)
-                .add("bid", blogId)
-                .add("comment", commentText)
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), albumId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+        return submitComment(Map.of("aid", albumId, "bid", blogId, "comment", commentText));
     }
 
     @Override
     public JmComment replyToBlogComment(String albumId, String blogId, String commentText, String parentCommentId) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
+        return submitComment(Map.of("aid", albumId, "bid", blogId, "comment", commentText,
+                "comment_id", parentCommentId));
+    }
 
-        RequestBody formBody = new FormBody.Builder()
-                .add("aid", albumId)
-                .add("bid", blogId)
-                .add("comment", commentText)
-                .add("comment_id", parentCommentId)
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), albumId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+    /**
+     * 提交评论或回复，使用同一份表单补全回执中的作品和父评论关联。
+     */
+    private JmComment submitComment(Map<String, String> fields) {
+        HttpUrl url = newHttpUrlBuilder().addPathSegment(JmConstants.API_COMMENT).build();
+        FormBody.Builder form = new FormBody.Builder();
+        fields.forEach(form::add);
+        // 用户名仅用于展示，提交后不再依赖本地登录状态。
+        String username = StringUtils.defaultIfBlank(loggedInUserName, "");
+        JmApiResponse response = executePostRequest(url, form.build());
+        return ApiParser.parseCommentSubmitResult(response.getDecodedData(), fields, username);
     }
 
     @Override
@@ -1599,24 +1560,16 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     private JmComment doPostNovelComment(String novelId, String commentText, String parentCommentId, String chapterId) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
-
-        FormBody.Builder formBuilder = new FormBody.Builder()
-                .add("nid", novelId)
-                .add("comment", commentText);
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("nid", novelId);
+        fields.put("comment", commentText);
         if (parentCommentId != null && !parentCommentId.isEmpty()) {
-            formBuilder.add("comment_id", parentCommentId);
+            fields.put("comment_id", parentCommentId);
         }
         if (chapterId != null && !chapterId.isEmpty()) {
-            formBuilder.add("ncid", chapterId);
+            fields.put("ncid", chapterId);
         }
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBuilder.build());
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), novelId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+        return submitComment(fields);
     }
 
     @Override
