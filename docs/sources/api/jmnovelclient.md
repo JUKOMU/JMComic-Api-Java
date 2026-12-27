@@ -10,6 +10,7 @@
 | `getNovelDetail(String)` | `JmNovelDetail` | 获取小说详情 |
 | `getNovelChapter(String, String)` | `JmNovelChapter` | 获取章节内容 |
 | `searchNovels(String)` | `JmNovelPage` | 搜索小说 |
+| `getNovelFavorites(FavoriteQuery)` | `JmNovelFavoritePage` | 获取小说收藏夹 |
 | `postNovelComment(String, String, String)` | `JmComment` | 发表小说评论 |
 | `replyToNovelComment(String, String, String, String)` | `JmComment` | 回复小说评论 |
 
@@ -29,6 +30,10 @@ JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
 
 // 搜索小说
 JmNovelPage result = client.searchNovels("关键词");
+
+// 获取小说收藏夹
+JmNovelFavoritePage favorites = client.getNovelFavorites(
+        new FavoriteQuery.Builder().folderId(0).page(1).build());
 
 // 评论
 client.postNovelComment("novelId", "精彩!", null);

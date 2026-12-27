@@ -442,6 +442,10 @@ JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
 // 搜索小说
 JmNovelPage searchResult = client.searchNovels("关键词");
 
+// 获取小说收藏夹
+JmNovelFavoritePage novelFavorites = client.getNovelFavorites(
+    new FavoriteQuery.Builder().folderId(0).page(1).build());
+
 // 小说评论
 client.postNovelComment("novelId", "精彩!", null);
 client.replyToNovelComment("novelId", "同感", parentCommentId, null);

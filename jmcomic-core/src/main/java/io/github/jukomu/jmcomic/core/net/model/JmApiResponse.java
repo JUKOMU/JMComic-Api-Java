@@ -5,8 +5,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import io.github.jukomu.jmcomic.api.exception.JmComicException;
-import io.github.jukomu.jmcomic.api.exception.ResourceNotFoundException;
-import io.github.jukomu.jmcomic.api.exception.ResponseException;
 import io.github.jukomu.jmcomic.core.constant.JmConstants;
 import io.github.jukomu.jmcomic.core.crypto.JmCryptoTool;
 import okhttp3.Response;
@@ -108,19 +106,15 @@ public class JmApiResponse extends JmResponse {
         return value instanceof String message && message.contains("請先登入會員");
     }
 
-    @Override
-    public void requireSuccess() throws ResponseException {
-        super.requireSuccess();
-        try {
-            String decodedData = getDecodedData();
-            // 判断本子是否存在（仅当数据能被正确解密时检查）
-            if (decodedData.contains("\"name\":null") && decodedData.contains("\"images\":[]")) {
-                throw new ResourceNotFoundException("请求的资源不存在", getOriginUrl());
-            }
-        } catch (JmComicException e) {
-            // 某些接口（如 hot_tags）使用不同的加密密钥，此处忽略解密异常
-            // 调用方（如 getHotTags）会自行处理失败情况
-        }
+    /**
+     * 判断外层 data 是否为原生空数组。空页和资源不存在由各接口分别处理。
+     */
+    public boolean hasEmptyDataArray() {
+        return isEmptyArray(getJson().get("data"));
+    }
+
+    private static boolean isEmptyArray(Object data) {
+        return data instanceof List<?> list && list.isEmpty();
     }
 
     /**
@@ -133,15 +127,17 @@ public class JmApiResponse extends JmResponse {
     }
 
     /**
-     * 获取解密后的API数据
+     * 获取解密后的 API 数据。服务端直接返回的空数组无需解密。
      *
-     * @return 解密后的数据字符串
+     * @return 解密后的数据字符串或空数组的 JSON 表示
      */
     public String getDecodedData() {
         if (decodedDataCache.get() == null) {
             synchronized (decodedDataCache) {
                 if (decodedDataCache.get() == null) {
-                    decodedDataCache.set(JmCryptoTool.decryptApiResponse(getEncodedData(), timestamp, JmConstants.APP_DATA_SECRET));
+                    Object data = getJson().get("data");
+                    decodedDataCache.set(isEmptyArray(data) ? "[]"
+                            : JmCryptoTool.decryptApiResponse(String.valueOf(data), timestamp, JmConstants.APP_DATA_SECRET));
                 }
             }
         }

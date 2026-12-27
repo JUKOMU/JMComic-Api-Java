@@ -559,8 +559,8 @@ public final class ApiParser {
             for (JsonElement item : getArrayOrEmpty(obj, "folder_list")) {
                 JsonObject node = item.getAsJsonObject();
                 String fid = getString(node, "FID");
-                String name = StringUtils.defaultIfBlank(getString(node, "name"), "");
                 if (StringUtils.isNotBlank(fid)) {
+                    String name = StringUtils.defaultIfBlank(getString(node, "name"), "");
                     folderList.putIfAbsent(fid, name);
                 }
             }
@@ -876,27 +876,35 @@ public final class ApiParser {
     }
 
     /**
-     * 解析小说收藏夹列表的API JSON响应
+     * 根据小说收藏响应和查询条件构造当前页。
+     *
+     * @param json  API 返回的 JSON 字符串
+     * @param query 收藏查询条件
+     * @return 小说收藏夹分页结果
      */
-    public static JmNovelFavoritesPage parseNovelFavoritesPage(String json) {
+    public static JmNovelFavoritePage parseNovelFavoritePage(String json, FavoriteQuery query) {
+        JsonObject obj = parseActionData(json, "获取小说收藏列表");
         try {
-            JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-            int count = getInt(obj, "count", 0);
-            int total = getInt(obj, "total", 0);
-            List<JmNovelMeta> list = parseNovelMetaList(getArrayOrEmpty(obj, "list"));
+            // total 是收藏总数，count 仅表示本页条数。
+            int totalItems = getInt(obj, "total", 0);
+            int totalPages = calculateTotalPages(totalItems, JmConstants.PAGE_SIZE_FAVORITE);
 
-            List<Map<String, String>> folderList = new ArrayList<>();
+            Map<String, String> folderList = new LinkedHashMap<>();
+            folderList.put("0", "全部");
             for (JsonElement item : getArrayOrEmpty(obj, "folder_list")) {
                 JsonObject node = item.getAsJsonObject();
-                Map<String, String> folder = new HashMap<>();
-                for (Map.Entry<String, JsonElement> entry : node.entrySet()) {
-                    folder.put(entry.getKey(), entry.getValue().getAsString());
+                String fid = getString(node, "FID");
+                if (StringUtils.isNotBlank(fid)) {
+                    String name = StringUtils.defaultIfBlank(getString(node, "name"), "");
+                    folderList.putIfAbsent(fid, name);
                 }
-                folderList.add(folder);
             }
 
-            return new JmNovelFavoritesPage(list, folderList, count, total);
-        } catch (Exception e) {
+            List<JmNovelMeta> content = parseNovelMetaList(getArrayOrEmpty(obj, "list"));
+            String folderName = folderList.get(String.valueOf(query.getFolderId()));
+            return new JmNovelFavoritePage(folderName, query.getFolderId(), query.getPage(),
+                    totalItems, totalPages, content, folderList);
+        } catch (IllegalStateException | NumberFormatException | ClassCastException | UnsupportedOperationException e) {
             throw new ParseResponseException("Failed to parse novel favorites page API JSON", e);
         }
     }

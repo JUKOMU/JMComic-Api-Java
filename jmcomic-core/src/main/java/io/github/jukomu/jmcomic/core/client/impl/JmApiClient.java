@@ -337,12 +337,12 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .addPathSegment(JmConstants.API_ALBUM)
                 .addQueryParameter("id", albumId)
                 .build();
-        JmApiResponse jmApiResponse;
-        try {
-            jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
-        } catch (ResourceNotFoundException e) {
-            throw new AlbumNotFoundException(albumId, e);
+        JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
+        // 本子不存在时，详情接口仍返回 code=200，data 为未加密的空数组。
+        if (jmApiResponse.hasEmptyDataArray()) {
+            throw new AlbumNotFoundException(albumId);
         }
+
         String decodedData = jmApiResponse.getDecodedData();
         JmAlbum jmAlbum = ApiParser.parseAlbum(decodedData);
         cacheJmAlbum(jmAlbum);
@@ -350,15 +350,17 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     @Override
-    public JmAlbum getComicRead(String comicId) {
+    public JmAlbum getComicRead(String comicId) throws AlbumNotFoundException {
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_COMIC_READ)
                 .addQueryParameter("id", comicId)
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
-        String decodedData = jmApiResponse.getDecodedData();
-        return ApiParser.parseComicRead(decodedData);
+        if (jmApiResponse.hasEmptyDataArray()) {
+            throw new AlbumNotFoundException(comicId);
+        }
+        return ApiParser.parseComicRead(jmApiResponse.getDecodedData());
     }
 
     @Override
@@ -379,14 +381,12 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .addPathSegment(JmConstants.API_CHAPTER)
                 .addQueryParameter("id", photoId)
                 .build();
-        String photoJson;
-        JmApiResponse response;
-        try {
-            response = executeGetRequest(photoUrl, JmConstants.APP_TOKEN_SECRET);
-        } catch (ResourceNotFoundException e) {
-            throw new PhotoNotFoundException(photoId, e);
+        JmApiResponse response = executeGetRequest(photoUrl, JmConstants.APP_TOKEN_SECRET);
+        // 章节不存在时无需再请求 scramble_id。
+        if (response.hasEmptyDataArray()) {
+            throw new PhotoNotFoundException(photoId);
         }
-        photoJson = response.getDecodedData();
+        String photoJson = response.getDecodedData();
         // 获取 scramble_id 的网页端点（使用不同的密钥和用户代理）
         HttpUrl scrambleUrl = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_CHAPTER_VIEW_TEMPLATE)
@@ -1362,10 +1362,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
-        // 外层 data 为空数组时，通用解码会替换其内容，连载列表需保留空页语义。
-        Object rawData = jmApiResponse.getJson().get("data");
-        String data = rawData instanceof List<?> list && list.isEmpty() ? "[]" : jmApiResponse.getDecodedData();
-        return ApiParser.parseSerializationPage(data, page);
+        return ApiParser.parseSerializationPage(jmApiResponse.getDecodedData(), page);
     }
 
     @Override
@@ -1655,17 +1652,17 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     @Override
-    public JmNovelFavoritesPage getNovelFavorites(int page, String folderId, String order) {
-        HttpUrl.Builder urlBuilder = newHttpUrlBuilder()
+    public JmNovelFavoritePage getNovelFavorites(FavoriteQuery query) {
+        HttpUrl.Builder url = newHttpUrlBuilder()
                 .addPathSegment(JmConstants.API_NOVEL_FAVORITES)
-                .addQueryParameter("page", String.valueOf(page))
-                .addQueryParameter("o", order != null ? order : "");
-        if (folderId != null && !folderId.isEmpty()) {
-            urlBuilder.addQueryParameter("folder_id", folderId);
+                .addQueryParameter("page", String.valueOf(query.getPage()))
+                .addQueryParameter("o", query.getOrderBy().getValue());
+        if (query.getFolderId() != 0) {
+            url.addQueryParameter("folder_id", String.valueOf(query.getFolderId()));
         }
 
-        JmApiResponse jmApiResponse = executeGetRequest(urlBuilder.build(), JmConstants.APP_TOKEN_SECRET);
-        return ApiParser.parseNovelFavoritesPage(jmApiResponse.getDecodedData());
+        JmApiResponse jmApiResponse = executeGetRequest(url.build(), JmConstants.APP_TOKEN_SECRET);
+        return ApiParser.parseNovelFavoritePage(jmApiResponse.getDecodedData(), query);
     }
 
     @Override
@@ -1864,8 +1861,12 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .build();
 
         JmApiResponse jmApiResponse = executeGetRequest(url, JmConstants.APP_TOKEN_SECRET);
-        // API 直接返回 "true"/"false" 字符串
-        return Boolean.parseBoolean(jmApiResponse.getDecodedData());
+        // 追踪状态直接返回布尔值，无需解密
+        Object data = jmApiResponse.getJson().get("data");
+        if (data instanceof Boolean tracking) {
+            return tracking;
+        }
+        throw new ParseResponseException("Invalid album tracking status");
     }
 
     @Override

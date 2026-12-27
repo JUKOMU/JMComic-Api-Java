@@ -760,7 +760,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     @Override
-    public JmNovelFavoritesPage getNovelFavorites(int page, String folderId, String order) {
+    public JmNovelFavoritePage getNovelFavorites(FavoriteQuery query) {
         throw new UnsupportedOperationException("Get novel favorites via HTML client is not currently supported. Use JmApiClient instead.");
     }
 

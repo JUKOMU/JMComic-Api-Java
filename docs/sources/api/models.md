@@ -64,7 +64,7 @@
 | `JmNovelChapter` | 小说章节内容 |
 | `JmNovelChapterMeta` | 小说章节简要信息 |
 | `JmNovelComment` | 小说评论 |
-| `JmNovelFavoritesPage` | 小说收藏分页 |
+| `JmNovelFavoritePage` | 小说收藏分页 |
 | `JmRelatedNovel` | 关联小说 |
 
 ## 创作者
