@@ -34,7 +34,7 @@ public record JmPhoto(
          */
         String author,
         /*
-          章节的标签列表
+          章节的标签列表，网页未提供章节标签时为空列表。
          */
         List<String> tags,
         /*

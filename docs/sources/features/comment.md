@@ -17,6 +17,8 @@ comments.getList().forEach(c ->
         System.out.println(c.getUsername() + ": " + c.getContent()));
 ```
 
+网页端只支持本子评论，评论总数取自本子详情，未命中缓存时会额外请求详情页。
+
 `ForumQuery` 静态工厂方法：
 
 ```java
@@ -34,7 +36,7 @@ ForumQuery.user("userId")                // 用户评论
 JmComment comment = client.postComment("1173049", "好看!");
 ```
 
-移动端发表或回复成功后，若服务端未返回新评论的 ID，`commentId()` 为空字符串。回复的父评论 ID 可通过 `parentCommentId()` 获取。
+发表或回复成功后，若服务端未返回新评论的 ID，`commentId()` 为空字符串。回复的父评论 ID 可通过 `parentCommentId()` 获取。
 
 ## 回复评论
 

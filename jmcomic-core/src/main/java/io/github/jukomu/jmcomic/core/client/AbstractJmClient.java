@@ -1224,12 +1224,11 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
         return (JmFavoritePage) cachePool.get(favoritePageKey(query));
     }
 
-    /** 只有移动端提交排序参数，HTML 收藏页仍按收藏夹和页码缓存。 */
+    /**
+     * 收藏夹、页码和排序方式共同决定一页的内容。
+     */
     private CacheKey favoritePageKey(FavoriteQuery query) {
-        String key = query.getFolderId() + "/" + query.getPage();
-        if (getClientType() == ClientType.API) {
-            key += "/" + query.getOrderBy().getValue();
-        }
+        String key = query.getFolderId() + "/" + query.getPage() + "/" + query.getOrderBy().getValue();
         return CacheKey.of(JmFavoritePage.class, key);
     }
 
@@ -1254,7 +1253,7 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
     /**
      * 缓存用户收藏夹详情
      *
-     * @param query 获取该页时的查询条件
+     * @param query        获取该页时的查询条件
      * @param favoritePage 收藏夹详情
      */
     protected void cacheJmFavoritePage(FavoriteQuery query, JmFavoritePage favoritePage) {

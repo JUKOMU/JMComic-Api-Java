@@ -46,7 +46,7 @@
 
 ## FavoriteOrderBy
 
-| 值 | 移动端收藏排序 |
+| 值 | 收藏排序 |
 |----|------|
 | `FAVORITE_TIME` | 按收藏时间倒序，默认值 |
 | `UPDATE_TIME` | 按漫画更新时间倒序 |

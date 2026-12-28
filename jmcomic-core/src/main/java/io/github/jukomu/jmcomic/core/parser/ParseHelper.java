@@ -35,13 +35,14 @@ public final class ParseHelper {
     }
 
     /**
-     * 从 Jsoup 元素中选择所有匹配的元素，提取它们的文本并返回一个列表
+     * 按页面顺序提取匹配元素的文本，忽略空白项并去重。
      */
     static List<String> selectAllText(Element root, String cssSelector) {
         List<String> values = root.select(cssSelector)
                 .stream()
                 .map(Element::text)
                 .map(String::trim)
+                .filter(text -> !text.isBlank())
                 .distinct()
                 .collect(Collectors.toList());
         return Collections.unmodifiableList(values);

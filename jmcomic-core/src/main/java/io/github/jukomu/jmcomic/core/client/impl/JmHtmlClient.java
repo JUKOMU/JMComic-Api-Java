@@ -1,12 +1,12 @@
 package io.github.jukomu.jmcomic.core.client.impl;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.*;
 import io.github.jukomu.jmcomic.api.client.JmCreatorClient;
 import io.github.jukomu.jmcomic.api.client.JmNovelClient;
 import io.github.jukomu.jmcomic.api.enums.*;
 import io.github.jukomu.jmcomic.api.exception.*;
 import io.github.jukomu.jmcomic.api.model.*;
+import io.github.jukomu.jmcomic.core.cache.CacheKey;
 import io.github.jukomu.jmcomic.core.client.AbstractJmClient;
 import io.github.jukomu.jmcomic.core.config.JmConfiguration;
 import io.github.jukomu.jmcomic.core.constant.JmConstants;
@@ -15,12 +15,14 @@ import io.github.jukomu.jmcomic.core.net.provider.JmDomainManager;
 import io.github.jukomu.jmcomic.core.parser.HtmlParser;
 import okhttp3.*;
 import org.apache.commons.lang3.StringUtils;
+import org.jsoup.Jsoup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.CookieManager;
+import java.net.CookiePolicy;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
@@ -169,8 +171,8 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
          */
         if (isAlbumDetailPage(html)) {
             JmAlbum album = HtmlParser.parseAlbum(html);
-            // 将单个 Album 包装成 SearchPage
-            JmAlbumMeta meta = new JmAlbumMeta(album.id(), album.title(), album.authors(), album.tags());
+            JmAlbumMeta meta = new JmAlbumMeta(album.id(), album.title(), album.authors(), album.tags(),
+                    album.description(), album.image(), album.category(), album.subCategory());
             return new JmSearchPage(1, 1, 1, List.of(meta));
         } else {
             return HtmlParser.parseSearchPage(html, query.getPage());
@@ -195,26 +197,27 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmFavoritePage getFavorites(FavoriteQuery query) {
+        String username = getLoggedInUserName();
         JmFavoritePage cachedJmFavoritePage = getCachedJmFavoritePage(query);
         if (cachedJmFavoritePage != null) {
             return cachedJmFavoritePage;
         }
         int folderId = query.getFolderId();
         int page = query.getPage();
-        String username = getLoggedInUserName();
-
         HttpUrl.Builder url = newHttpUrlBuilder()
                 .addPathSegment("user")
                 .addPathSegment(username)
                 .addPathSegment("favorite")
                 .addPathSegment("albums")
-                .addQueryParameter("page", String.valueOf(page));
+                .addQueryParameter("page", String.valueOf(page))
+                .addQueryParameter("o", query.getOrderBy().getValue());
+        // 网页端显式传 folder=0 只查询未分组的收藏，查询全部时省略该参数。
         if (folderId != 0) {
             url.addQueryParameter("folder", String.valueOf(folderId));
         }
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(url.build());
-        JmFavoritePage jmFavoritePage = HtmlParser.parseFavoritePage(jmHtmlResponse.requireHtml(), page);
+        JmFavoritePage jmFavoritePage = HtmlParser.parseFavoritePage(jmHtmlResponse.requireAccountContent(), page);
         cacheJmFavoritePage(query, jmFavoritePage);
         return jmFavoritePage;
     }
@@ -240,102 +243,61 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .add("submit_login", "")
                 .build();
 
-        JmHtmlResponse jmHtmlResponse = executePostRequest(url, formBody);
-        super.cacheUsername(username);
-        // TODO 获取用户信息（当前 HTML 客户端仅缓存用户名）
+        // 登录响应通过业务状态和会话校验后再替换旧会话，避免失败登录污染已有登录态。
+        CookieManager next = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        OkHttpClient client = httpClient.newBuilder().cookieJar(new JavaNetCookieJar(next))
+                .followRedirects(false).build();
+        JmHtmlResponse response = executeHtmlRequest(client, getPostRequestBuilder(url, formBody).build());
+        JsonObject data = parseActionResponse(response.requireHtml(), "登录");
+        if (!"1".equals(actionField(data, "status"))) {
+            throw actionFailure(data, "登录");
+        }
+        HttpUrl origin = response.<Response>getRawResponse().request().url();
+        if (client.cookieJar().loadForRequest(origin).stream()
+                .noneMatch(cookie -> "AVS".equals(cookie.name()) && !cookie.value().isBlank())) {
+            throw new ResponseException("登录响应缺少有效的 AVS");
+        }
+        synchronized (this) {
+            replaceCookieManager(next);
+            cachePool.clear();
+            cacheUsername(username);
+        }
         return JmUserInfo.partial(username);
     }
 
     @Override
     public JmComment postComment(String entityId, String commentText) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment("ajax")
-                .addPathSegment("album_comment")
-                .build();
-
-        FormBody.Builder formBuilder = new FormBody.Builder()
-                .add("video_id", entityId)
-                .add("comment", commentText);
-        // 发表新评论的参数
-        formBuilder.add("originator", "")
-                .add("status", "true");
-
-        JmHtmlResponse jmHtmlResponse = executePostRequest(url, formBuilder.build());
-        try {
-            /*
-             * 网页端评论接口返回 JSON，只带了评论 ID (cid)，没有完整信息。
-             * 返回的 JmComment 只有部分字段有值。
-             */
-            String json = jmHtmlResponse.getHtml();
-            JsonObject jsonObject = JsonParser.parseString(json).getAsJsonObject();
-
-            boolean err = true;
-            if (jsonObject.has("err") && !jsonObject.get("err").isJsonNull()) {
-                err = jsonObject.get("err").getAsBoolean();
-            }
-
-            if (err) {
-                String message = "";
-                if (jsonObject.has("message") && !jsonObject.get("message").isJsonNull()) {
-                    message = jsonObject.get("message").getAsString();
-                }
-                throw new ResponseException("Failed to post comment :" + message);
-            }
-            String cid = "";
-            if (jsonObject.has("cid") && !jsonObject.get("cid").isJsonNull()) {
-                cid = jsonObject.get("cid").getAsString();
-            }
-            return new JmComment(cid, "", getLoggedInUserName(), commentText, "", "", "", entityId, "", List.of(), 0, 0);
-        } catch (ResponseException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new ParseResponseException("Failed to parse post comment response", e);
-        }
+        return submitComment(entityId, commentText, null);
     }
 
     @Override
     public JmComment replyToComment(String entityId, String commentText, String parentCommentId) {
         Objects.requireNonNull(parentCommentId, "Parent comment ID cannot be null for a reply.");
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment("ajax")
-                .addPathSegment("album_comment")
-                .build();
+        return submitComment(entityId, commentText, parentCommentId);
+    }
 
-        FormBody.Builder formBuilder = new FormBody.Builder()
-                .add("video_id", entityId)
-                .add("comment", commentText);
-        // 回复评论的参数
-        formBuilder.add("comment_id", parentCommentId)
-                .add("is_reply", "1")
-                .add("forum_subject", "1");
-
-        JmHtmlResponse jmHtmlResponse = executePostRequest(url, formBuilder.build());
-        try {
-            String json = jmHtmlResponse.getHtml();
-            JsonObject jsonObject = JsonParser.parseString(json).getAsJsonObject();
-
-            boolean err = true;
-            if (jsonObject.has("err") && !jsonObject.get("err").isJsonNull()) {
-                err = jsonObject.get("err").getAsBoolean();
-            }
-
-            if (err) {
-                String message = "";
-                if (jsonObject.has("message") && !jsonObject.get("message").isJsonNull()) {
-                    message = jsonObject.get("message").getAsString();
-                }
-                throw new ResponseException("Failed to post comment :" + message);
-            }
-            String cid = "";
-            if (jsonObject.has("cid") && !jsonObject.get("cid").isJsonNull()) {
-                cid = jsonObject.get("cid").getAsString();
-            }
-            return new JmComment(cid, "", getLoggedInUserName(), commentText, "", "", "", entityId, "", List.of(), 0, 0);
-        } catch (ResponseException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new ParseResponseException("Failed to parse reply comment response", e);
+    /**
+     * 网页回执只提供新评论 ID，所属作品、父评论和纯文本来自本次提交。
+     */
+    private JmComment submitComment(String albumId, String text, String parentId) {
+        String username = Objects.toString(loggedInUserName, "");
+        HttpUrl url = newHttpUrlBuilder().addPathSegments("ajax/album_comment").build();
+        FormBody.Builder form = new FormBody.Builder()
+                .add("video_id", albumId).add("comment", text).add("originator", "");
+        if (parentId == null) {
+            form.add("status", "true");
+        } else {
+            form.add("comment_id", parentId).add("is_reply", "1").add("forum_subject", "1");
         }
+        JsonObject data = postAction(url, form.build(), "提交评论");
+        if (!(data.get("err") instanceof JsonPrimitive err) || !err.isBoolean() || err.getAsBoolean()) {
+            throw actionFailure(data, "提交评论");
+        }
+        // 评论总数来自详情页，发表或回复后需重新读取。
+        cachePool.remove(CacheKey.of(JmAlbum.class, albumId));
+        String cid = actionField(data, "cid");
+        return new JmComment(cid, "", username, "", text, "", "", "", "", JmCommentExpInfo.empty(""),
+                albumId, "", "", "", "", 0, "", "", Objects.toString(parentId, ""), false, List.of(), 0, 0);
     }
 
     @Override
@@ -355,56 +317,24 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .addPathSegment("favorite_album")
                 .build();
 
-        HttpUrl urlDel = newHttpUrlBuilder()
-                .addPathSegment("ajax")
-                .addPathSegment("delete_favorite_album")
-                .build();
-
-        FormBody.Builder formBuilder = new FormBody.Builder()
+        RequestBody form = new FormBody.Builder()
                 .add("album_id", albumId)
-                .add("fid", folderId == null ? "0" : folderId);
-
-        FormBody.Builder formBuilderDel = new FormBody.Builder()
-                .add("album_id", albumId);
-
-        JmHtmlResponse jmHtmlResponse = executePostRequest(url, formBuilder.build());
-
-        try {
-            /*
-             * 网页端收藏接口返回 JSON，status=1 成功，=0 表示已收藏过。
-             */
-            JsonObject jsonObject = JsonParser.parseString(jmHtmlResponse.getHtml()).getAsJsonObject();
-
-            int status = 0;
-            if (jsonObject.has("status") && !jsonObject.get("status").isJsonNull()) {
-                status = jsonObject.get("status").getAsInt();
-            }
-
-            if (status == 0) {
-                // 删除收藏
-                JmHtmlResponse jmHtmlResponseDel = executePostRequest(urlDel, formBuilderDel.build());
-                jsonObject = JsonParser.parseString(jmHtmlResponseDel.getHtml()).getAsJsonObject();
-                if (jsonObject.has("status") && !jsonObject.get("status").isJsonNull()) {
-                    status = jsonObject.get("status").getAsInt();
-                }
-            }
-
-            if (status != 1) {
-                String message = "";
-                if (jsonObject.has("msg") && !jsonObject.get("msg").isJsonNull()) {
-                    message = jsonObject.get("msg").getAsString();
-                }
-                throw new ResponseException("Failed to toggle favorite: " + message);
-            }
-        } catch (ResponseException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new ParseResponseException("Failed to parse 'toggle favorite' response", e);
+                .add("fid", folderId == null ? "0" : folderId)
+                .build();
+        JsonObject data = postAction(url, form, "收藏本子");
+        // 只有明确返回已收藏状态时才执行取消收藏，缺失或非法状态不得触发删除。
+        if ("0".equals(actionField(data, "status"))) {
+            HttpUrl remove = newHttpUrlBuilder().addPathSegments("ajax/delete_favorite_album").build();
+            data = postAction(remove, new FormBody.Builder().add("album_id", albumId).build(), "取消收藏");
         }
+        if (!"1".equals(actionField(data, "status"))) {
+            throw actionFailure(data, "切换收藏");
+        }
+        cachePool.clear();
     }
 
     /**
-     * 获取论坛评论列表, HTML 只支持获取本子评论
+     * 网页端只支持本子评论。分页响应不含总数，从本子详情读取评论总数。
      *
      * @param query 论坛查询参数（见 {@link ForumQuery} 静态工厂方法）
      * @return 评论列表的一页结果
@@ -429,7 +359,8 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .build();
 
         JmHtmlResponse response = executePostRequest(url, body);
-        return HtmlParser.parseAlbumCommentsAjax(response.getHtml(), albumId);
+        JmCommentList page = HtmlParser.parseAlbumCommentsAjax(response.requireAccountContent(), albumId, response.getUrl());
+        return new JmCommentList(getAlbum(albumId).commentCount(), page.list());
     }
 
     @Override
@@ -459,7 +390,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .add("vote", "likes")
                 .build();
 
-        executePostRequest(url, body);
+        checkLikeResponse(postAction(url, body, "漫画点赞"));
     }
 
     @Override
@@ -497,15 +428,13 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     /**
-     * 未完成
-     * 移动作品到文件夹只对已经收藏作品的有效
-     * 删除文件夹只能删除空文件夹
+     * 网页端只能移动已收藏的作品，删除文件夹前需要清空其中的作品。
      *
      * @param type       操作类型 (add/edit/move/del)
      * @param folderId   文件夹ID
      * @param folderName 文件夹名称（添加/重命名时需要）
      * @param albumId    本子ID（移动时需要）
-     * @return
+     * @return 网页确认操作成功后的提示
      */
     @Override
     public JmFavoriteFolderResult manageFavoriteFolder(FavoriteFolderType type, String folderId, String folderName, String albumId) {
@@ -526,7 +455,6 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         }
 
         if (type == FavoriteFolderType.EDIT) {
-            urlBuilder.addQueryParameter("folder", folderId);
             formBuilder.add("editfolder-fid", folderId);
             formBuilder.add("editfolder-name", folderName);
         }
@@ -538,7 +466,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
         JmHtmlResponse jmHtmlResponse = executePostRequest(urlBuilder.build(), formBuilder.build());
 
-        return new JmFavoriteFolderResult("ok", type.getDescription() + "成功");
+        JmFavoriteFolderResult result = HtmlParser.parseFavoriteFolderResult(jmHtmlResponse.requireAccountContent());
+        cachePool.clear();
+        return result;
     }
 
     // == HTML 客户端暂不实现（使用 JmApiClient） ==
@@ -554,8 +484,8 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment("logout")
                 .build();
-
-        JmHtmlResponse jmHtmlResponse = executeGetRequest(url);
+        executeGetRequest(url);
+        clearAllSession();
     }
 
     @Override
@@ -591,7 +521,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .addPathSegment("watchlist");
 
         JmHtmlResponse jmHtmlResponse = executeGetRequest(urlBuilder.build());
-        return HtmlParser.parseWatchHistory(jmHtmlResponse.requireHtml());
+        return HtmlParser.parseWatchHistory(jmHtmlResponse.requireAccountContent());
     }
 
     @Override
@@ -605,7 +535,10 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .add("list", "watchlist")
                 .build();
 
-        executePostRequest(url, body);
+        JsonObject data = postAction(url, body, "删除观看历史");
+        if (!"1".equals(actionField(data, "status"))) {
+            throw actionFailure(data, "删除观看历史");
+        }
     }
 
     @Override
@@ -741,7 +674,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .add("vote", "likes")
                 .build();
 
-        executePostRequest(url, body);
+        checkLikeResponse(postAction(url, body, "小说点赞"));
     }
 
     @Override
@@ -903,7 +836,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         private HttpUrl origin;
         private String avs;
 
-        /** 匿名请求也能取得日历，先从首页确认登录状态和活动。 */
+        /**
+         * 匿名请求也能取得日历，先从首页确认登录状态和活动。
+         */
         private HtmlParser.DailyActivity currentActivity() {
             Request request = getGetRequestBuilder(newHttpUrlBuilder().build()).build();
             JmHtmlResponse home = executeHtmlRequest(client, request);
@@ -911,7 +846,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
             return HtmlParser.parseDailyActivity(home.requireAccountContent());
         }
 
-        /** 只向提供签到入口的站点查询本次活动的日历和连续签到天数。 */
+        /**
+         * 只向提供签到入口的站点查询本次活动的日历和连续签到天数。
+         */
         private String getEvent(int dailyId) {
             HttpUrl url = origin.resolve("/ajax/user_daily_event").newBuilder()
                     .addQueryParameter("daily_id", String.valueOf(dailyId)).build();
@@ -921,7 +858,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
             return event;
         }
 
-        /** 按网页约定提交本次签到后的连续天数。 */
+        /**
+         * 按网页约定提交本次签到后的连续天数。
+         */
         private String submit(int dailyId, int step) {
             HttpUrl url = origin.resolve("/ajax/user_daily_sign");
             RequestBody body = new FormBody.Builder()
@@ -931,7 +870,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
             return executeHtmlRequest(client, getPostRequestBuilder(url, body).build()).requireAccountContent();
         }
 
-        /** 每次重试和重定向都按实际目标取 Cookie，核对后直接使用同一份列表。 */
+        /**
+         * 每次重试和重定向都按实际目标取 Cookie，核对后直接使用同一份列表。
+         */
         @Override
         public List<Cookie> loadForRequest(HttpUrl url) {
             synchronized (JmHtmlClient.this) {
@@ -947,7 +888,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
             }
         }
 
-        /** 切线或换号后，迟到的响应不能覆盖新会话的 Cookie。 */
+        /**
+         * 切线或换号后，迟到的响应不能覆盖新会话的 Cookie。
+         */
         @Override
         public void saveFromResponse(HttpUrl url, List<Cookie> updates) {
             synchronized (JmHtmlClient.this) {
@@ -957,14 +900,18 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
             }
         }
 
-        /** 校验当前选线及身份，仅首页尚未确定最终访问地址。 */
+        /**
+         * 校验当前选线及身份，仅首页尚未确定最终访问地址。
+         */
         private boolean isCurrent(HttpUrl url, List<Cookie> current) {
             return !isClientClosing() && Objects.equals(selectedDomain, getUsedDomain())
                     && (origin == null || JmApiClient.sameOrigin(origin, url))
                     && Objects.equals(avs, sessionId(current));
         }
 
-        /** 只比较登录标识，普通站点 Cookie 的更新不影响签到。 */
+        /**
+         * 只比较登录标识，普通站点 Cookie 的更新不影响签到。
+         */
         private String sessionId(List<Cookie> values) {
             for (Cookie cookie : values) {
                 if ("AVS".equals(cookie.name())) return cookie.value();
@@ -1016,21 +963,28 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
      * @return 可用的禁漫网址
      */
     public String getHtmlUrl() {
-        HttpUrl url = HttpUrl.parse(JmConstants.JM_REDIRECT_URL);
-        try {
-            JmHtmlResponse jmHtmlResponse = executeGetRequest(url, false);
-            if (jmHtmlResponse.isRedirect()) {
-                String location = String.valueOf(jmHtmlResponse.getHeaders().get("Location"));
-                if (location != null && !location.isEmpty()) {
-                    return location;
+        // 永久入口可能经过多次 301 才以 302 指向站点。读取跳转头即可，不访问最终站点。
+        OkHttpClient client = httpClient.newBuilder().followRedirects(false).cookieJar(CookieJar.NO_COOKIES).build();
+        HttpUrl url = HttpUrl.get(JmConstants.JM_REDIRECT_URL);
+        for (int hop = 0; hop < 20; hop++) {
+            try (Response response = client.newCall(getGetRequestBuilder(url).build()).execute()) {
+                if (response.code() != 301 && response.code() != 302) {
+                    throw new ResponseException("域名入口未返回跳转", response.code());
                 }
+                String location = response.header("Location");
+                HttpUrl target = StringUtils.isBlank(location) ? null : response.request().url().resolve(location);
+                if (target == null || !target.isHttps()) {
+                    throw new ResponseException("域名入口缺少有效的 HTTPS 跳转地址");
+                }
+                if (response.code() == 302) {
+                    return target.toString();
+                }
+                url = target;
+            } catch (IOException e) {
+                throw new NetworkException("Failed to get html url", e);
             }
-        } catch (ResponseException e) {
-            throw new ResponseException("Failed to get html url: " + e.getMessage());
-        } catch (NetworkException e) {
-            throw new NetworkException("Failed to get html url", e);
         }
-        throw new ResponseException("Failed to get html url");
+        throw new ResponseException("域名入口跳转次数过多");
     }
 
     /**
@@ -1122,27 +1076,60 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         }
     }
 
-    private JmHtmlResponse executeGetRequest(HttpUrl url, boolean followRedirect) {
-        OkHttpClient client = this.httpClient;
-        if (!followRedirect) {
-            client = client.newBuilder().followRedirects(false).build();
-        }
-        return executeHtmlRequest(client, getGetRequestBuilder(url).build());
-    }
-
     private JmHtmlResponse executeGetRequest(HttpUrl url) {
-        return executeGetRequest(url, true); // 默认跟随重定向
+        return executeHtmlRequest(httpClient, getGetRequestBuilder(url).build());
     }
 
-    private JmHtmlResponse executePostRequest(HttpUrl url, RequestBody requestBody, boolean followRedirect) {
-        OkHttpClient client = this.httpClient;
-        if (!followRedirect) {
-            client = client.newBuilder().followRedirects(false).build();
+    /**
+     * AJAX 写操作可能在 HTTP 200 中返回业务错误。
+     */
+    private JsonObject postAction(HttpUrl url, RequestBody body, String action) {
+        String json = executePostRequest(url, body).requireAccountContent();
+        JsonObject data = parseActionResponse(json, action);
+        if ("true".equals(actionField(data, "err"))) {
+            throw actionFailure(data, action);
         }
-        return executeHtmlRequest(client, getPostRequestBuilder(url, requestBody).build());
+        return data;
     }
 
-    /** 使用指定客户端发送网页请求，在释放底层响应前读取并校验正文。 */
+    private static JsonObject parseActionResponse(String json, String action) {
+        try {
+            return JsonParser.parseString(json).getAsJsonObject();
+        } catch (JsonParseException | IllegalStateException e) {
+            throw new ParseResponseException(action + "响应格式异常", e);
+        }
+    }
+
+    private static String actionField(JsonObject data, String name) {
+        JsonElement field = data.get(name);
+        return field != null && field.isJsonPrimitive() ? field.getAsString() : "";
+    }
+
+    private static ResponseException actionFailure(JsonObject data, String action) {
+        String message = StringUtils.firstNonBlank(actionField(data, "msg"), actionField(data, "message"));
+        if (message == null && data.get("errors") instanceof JsonArray errors
+                && !errors.isEmpty() && errors.get(0).isJsonPrimitive()) {
+            message = errors.get(0).getAsString();
+        }
+        String text = message == null ? "" : Jsoup.parseBodyFragment(message).text();
+        return new ResponseException(StringUtils.defaultIfBlank(text, action + "失败"));
+    }
+
+    /**
+     * 点赞成功时可能只返回 likes 和 msg，失败时检查显式状态及网页错误提示。
+     */
+    private static void checkLikeResponse(JsonObject data) {
+        String status = actionField(data, "status");
+        if ((!status.isEmpty() && !"1".equals(status))
+                || (status.isEmpty() && actionField(data, "likes").isEmpty())
+                || Jsoup.parseBodyFragment(actionField(data, "msg")).selectFirst(".alert-danger") != null) {
+            throw actionFailure(data, "点赞");
+        }
+    }
+
+    /**
+     * 使用指定客户端发送网页请求，在释放底层响应前读取并校验正文。
+     */
     private JmHtmlResponse executeHtmlRequest(OkHttpClient client, Request request) {
         try (Response response = client.newCall(request).execute()) {
             JmHtmlResponse jmHtmlResponse = new JmHtmlResponse(response);
@@ -1154,7 +1141,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     private JmHtmlResponse executePostRequest(HttpUrl url, RequestBody requestBody) {
-        return executePostRequest(url, requestBody, true);
+        return executeHtmlRequest(httpClient, getPostRequestBuilder(url, requestBody).build());
     }
 
     /**
