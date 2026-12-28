@@ -62,7 +62,7 @@ public record JmComment(
          */
         String nid,
         /*
-          关联的小说评论ID。
+          关联的小说章节ID。
          */
         String ncid,
         /*
@@ -262,9 +262,9 @@ public record JmComment(
     }
 
     /**
-     * 获取关联的小说评论ID
+     * 获取关联的小说章节ID
      *
-     * @return 小说评论ID
+     * @return 小说章节ID
      */
     public String getNcid() {
         return ncid;

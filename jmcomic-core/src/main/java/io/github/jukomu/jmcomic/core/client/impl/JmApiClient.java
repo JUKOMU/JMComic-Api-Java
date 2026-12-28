@@ -881,75 +881,36 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
 
     @Override
     public JmComment postComment(String entityId, String commentText) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
-
-        RequestBody formBody = new FormBody.Builder()
-                .add("aid", entityId)
-                .add("comment", commentText)
-                .add("comment_id", "0")
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), entityId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+        return submitComment(Map.of("aid", entityId, "comment", commentText, "comment_id", "0"));
     }
 
     @Override
     public JmComment replyToComment(String entityId, String commentText, String parentCommentId) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
-
-        RequestBody formBody = new FormBody.Builder()
-                .add("aid", entityId)
-                .add("comment", commentText)
-                .add("comment_id", parentCommentId)
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), entityId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+        return submitComment(Map.of("aid", entityId, "comment", commentText, "comment_id", parentCommentId));
     }
 
     @Override
     public JmComment postBlogComment(String albumId, String blogId, String commentText) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
-
-        RequestBody formBody = new FormBody.Builder()
-                .add("aid", albumId)
-                .add("bid", blogId)
-                .add("comment", commentText)
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), albumId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+        return submitComment(Map.of("aid", albumId, "bid", blogId, "comment", commentText));
     }
 
     @Override
     public JmComment replyToBlogComment(String albumId, String blogId, String commentText, String parentCommentId) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
+        return submitComment(Map.of("aid", albumId, "bid", blogId, "comment", commentText,
+                "comment_id", parentCommentId));
+    }
 
-        RequestBody formBody = new FormBody.Builder()
-                .add("aid", albumId)
-                .add("bid", blogId)
-                .add("comment", commentText)
-                .add("comment_id", parentCommentId)
-                .build();
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBody);
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), albumId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+    /**
+     * 提交评论或回复，使用同一份表单补全回执中的作品和父评论关联。
+     */
+    private JmComment submitComment(Map<String, String> fields) {
+        HttpUrl url = newHttpUrlBuilder().addPathSegment(JmConstants.API_COMMENT).build();
+        FormBody.Builder form = new FormBody.Builder();
+        fields.forEach(form::add);
+        // 用户名仅用于展示，提交后不再依赖本地登录状态。
+        String username = StringUtils.defaultIfBlank(loggedInUserName, "");
+        JmApiResponse response = executePostRequest(url, form.build());
+        return ApiParser.parseCommentSubmitResult(response.getDecodedData(), fields, username);
     }
 
     @Override
@@ -1216,15 +1177,15 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     @Override
     @Deprecated
     public void forgotPassword(String email) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_MEMBER_FORGOT)
-                .build();
+        HttpUrl url = newHttpUrlBuilder().addPathSegment(JmConstants.API_MEMBER_FORGOT).build();
+        RequestBody formBody = new FormBody.Builder().add("email", email).build();
 
-        RequestBody formBody = new FormBody.Builder()
-                .add("email", email)
-                .build();
-
-        executePostRequest(url, formBody);
+        JsonObject data = checkUserAction(executePostRequest(url, formBody), "找回密码");
+        // 重置邮件需要明确的发送成功状态。
+        if (data == null || !(data.get("status") instanceof JsonPrimitive status)
+                || !"ok".equalsIgnoreCase(status.getAsString())) {
+            throw new ResponseException("无法确认重置邮件已发送");
+        }
     }
 
     @Override
@@ -1249,9 +1210,9 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
         for (Map.Entry<String, String> entry : params.entrySet()) {
             formBuilder.add(entry.getKey(), entry.getValue());
         }
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBuilder.build());
-        return ApiParser.parseUserProfile(jmApiResponse.getDecodedData());
+        // 编辑接口返回操作回执，更新后的资料需单独读取。
+        checkUserAction(executePostRequest(url, formBuilder.build()), "修改用户资料");
+        return getUserProfile(uid);
     }
 
     // == 历史/推荐/标签/分类 ==
@@ -1276,7 +1237,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .add("id", id)
                 .build();
 
-        executePostRequest(url, formBody);
+        checkUserAction(executePostRequest(url, formBody), "删除观看历史");
     }
 
     @Override
@@ -1599,24 +1560,16 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     }
 
     private JmComment doPostNovelComment(String novelId, String commentText, String parentCommentId, String chapterId) {
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment(JmConstants.API_COMMENT)
-                .build();
-
-        FormBody.Builder formBuilder = new FormBody.Builder()
-                .add("nid", novelId)
-                .add("comment", commentText);
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("nid", novelId);
+        fields.put("comment", commentText);
         if (parentCommentId != null && !parentCommentId.isEmpty()) {
-            formBuilder.add("comment_id", parentCommentId);
+            fields.put("comment_id", parentCommentId);
         }
         if (chapterId != null && !chapterId.isEmpty()) {
-            formBuilder.add("ncid", chapterId);
+            fields.put("ncid", chapterId);
         }
-
-        JmApiResponse jmApiResponse = executePostRequest(url, formBuilder.build());
-        return ApiParser.parseCommentSubmitResult(
-                jmApiResponse.getDecodedData(), novelId, commentText,
-                getLoggedInUserName() != null ? getLoggedInUserName() : "");
+        return submitComment(fields);
     }
 
     @Override
@@ -1840,7 +1793,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .add("read", String.valueOf(read))
                 .build();
 
-        executePostRequest(url, formBody);
+        checkUserAction(executePostRequest(url, formBody), "标记通知");
     }
 
     @Override
@@ -1879,7 +1832,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 .add("id", id)
                 .build();
 
-        executePostRequest(url, formBody);
+        checkUserAction(executePostRequest(url, formBody), "切换追踪");
     }
 
     @Override
@@ -2193,6 +2146,38 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 cacheJmAlbum(album);
             }
         }
+    }
+
+    /**
+     * 校验已通过外层响应码检查的账号操作。仅返回提示或空数据时没有业务对象，返回 null。
+     */
+    private static JsonObject checkUserAction(JmApiResponse response, String action) {
+        JsonObject envelope = JsonUtils.fromJson(response.getText(), JsonObject.class);
+        // 修改资料时，外层 errorMsg 也用于显示成功提示。
+        if (envelope.get("errorMsg") instanceof JsonPrimitive message) {
+            if (message.getAsString().toLowerCase(Locale.ROOT).contains("failed")
+                    || message.getAsString().contains("失败") || message.getAsString().contains("失敗")) {
+                throw new ResponseException(message.getAsString());
+            }
+        }
+
+        JsonElement data = envelope.get("data");
+        if (data instanceof JsonObject object) {
+            return ApiParser.parseActionData(object.toString(), action);
+        }
+        if (!(data instanceof JsonPrimitive value) || !value.isString() || value.getAsString().isEmpty()) {
+            return null;
+        }
+        // 切换追踪可直接返回中文提示，只有 ASCII 字符串才按密文处理。
+        String text = value.getAsString();
+        if (text.chars().anyMatch(c -> c > 0x7f)) {
+            if (text.toLowerCase(Locale.ROOT).contains("failed")
+                    || text.contains("失败") || text.contains("失敗")) {
+                throw new ResponseException(text);
+            }
+            return null;
+        }
+        return ApiParser.parseActionData(response.getDecodedData(), action);
     }
 
     private JmApiResponse executeGetRequest(HttpUrl url, String secret) {

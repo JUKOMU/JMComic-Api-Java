@@ -676,7 +676,7 @@ public final class ApiParser {
             int total = getInt(obj, "total", 0);
             List<JmComment> comments = new ArrayList<>();
             for (JsonElement item : getArrayOrEmpty(obj, "list")) {
-                comments.add(parseForumComment(item.getAsJsonObject()));
+                comments.add(parseForumComment(item.getAsJsonObject(), "", "", "", ""));
             }
 
             return new JmCommentList(total, comments);
@@ -686,9 +686,10 @@ public final class ApiParser {
     }
 
     /**
-     * 解析论坛评论列表中的单条评论
+     * 解析论坛评论。嵌套回复缺少作品或章节 ID 时，逐项继承父评论已解析的归属。
      */
-    private static JmComment parseForumComment(JsonObject node) {
+    private static JmComment parseForumComment(JsonObject node, String parentAid, String parentBid,
+                                               String parentNid, String parentNcid) {
         String cid = getTextOrEmpty(node.get("CID"));
         String userId = getTextOrEmpty(node.get("UID"));
         String nickname = getTextOrEmpty(node.get("nickname"));
@@ -698,10 +699,10 @@ public final class ApiParser {
         String addTime = getTextOrEmpty(node.get("addtime"));
         String photo = getTextOrEmpty(node.get("photo"));
         JmCommentExpInfo expInfo = parseCommentExpInfo(node.get("expinfo"));
-        String aid = getTextOrEmpty(node.get("AID"));
-        String bid = getTextOrEmpty(node.get("BID"));
-        String nid = getTextOrEmpty(node.get("NID"));
-        String ncid = getTextOrEmpty(node.get("NCID"));
+        String aid = StringUtils.defaultIfBlank(getText(node, "AID", null), parentAid);
+        String bid = StringUtils.defaultIfBlank(getText(node, "BID", null), parentBid);
+        String nid = StringUtils.defaultIfBlank(getText(node, "NID", null), parentNid);
+        String ncid = StringUtils.defaultIfBlank(getText(node, "NCID", null), parentNcid);
         String name = getTextOrEmpty(node.get("name"));
         String gender = getTextOrEmpty(node.get("gender"));
         String updateAt = getTextOrEmpty(node.get("update_at"));
@@ -717,7 +718,7 @@ public final class ApiParser {
 
         List<JmComment> replies = new ArrayList<>();
         for (JsonElement reply : getArrayOrEmpty(node, "replys")) {
-            replies.add(parseForumComment(reply.getAsJsonObject()));
+            replies.add(parseForumComment(reply.getAsJsonObject(), aid, bid, nid, ncid));
         }
 
         return new JmComment(
@@ -806,28 +807,46 @@ public final class ApiParser {
     }
 
     /**
-     * 解析提交评论/回复的API JSON响应
+     * 解析发表本子评论的回执。
      *
      * @param json        API返回的JSON字符串
-     * @param entityId    评论所属的实体ID
+     * @param entityId    本子ID
      * @param commentText 评论内容
      * @param username    当前用户名
      * @return 一个 JmComment 对象
      */
     public static JmComment parseCommentSubmitResult(String json, String entityId, String commentText, String username) {
+        return parseCommentSubmitResult(json, Map.of("aid", entityId, "comment", commentText), username);
+    }
+
+    /**
+     * 解析移动端评论回执。新评论 ID 只读取响应中的 cid，缺失时留空。
+     * 所属作品和章节取自提交表单，表单中的 comment_id 表示父评论 ID。
+     */
+    public static JmComment parseCommentSubmitResult(String json, Map<String, String> fields, String username) {
         try {
             JsonObject obj = JsonParser.parseString(json).getAsJsonObject();
-            String msg = StringUtils.defaultIfBlank(getString(obj, "msg"), "");
-            String status = StringUtils.defaultIfBlank(getString(obj, "status"), "");
-
-            if (!"ok".equalsIgnoreCase(status)) {
-                throw new ResponseException("Failed to submit comment: " + msg);
+            if (!"ok".equalsIgnoreCase(getString(obj, "status"))) {
+                throw new ResponseException("Failed to submit comment: " + getString(obj, "msg", ""));
             }
 
-            return new JmComment("", "", username, commentText, "", "", "", entityId, "", List.of(), 0, 0);
-        } catch (ResponseException e) {
-            throw e;
-        } catch (Exception e) {
+            // 本子顶层评论使用 comment_id=0，回复才有父评论。
+            String parentId = fields.getOrDefault("comment_id", "");
+            if ("0".equals(parentId)) {
+                parentId = "";
+            }
+            String cid = getString(obj, "cid");
+            if (StringUtils.isBlank(cid) || "0".equals(cid) || cid.equals(parentId)) {
+                cid = "";
+            }
+
+            return new JmComment(
+                    cid, "", username, "", fields.get("comment"), "", "", "",
+                    "", JmCommentExpInfo.empty(""), fields.getOrDefault("aid", ""), fields.getOrDefault("bid", ""),
+                    fields.getOrDefault("nid", ""), fields.getOrDefault("ncid", ""), "", 0, "",
+                    "", parentId, false, List.of(), 0, 0
+            );
+        } catch (JsonParseException | IllegalStateException | UnsupportedOperationException e) {
             throw new ParseResponseException("Failed to parse comment submit result API JSON", e);
         }
     }

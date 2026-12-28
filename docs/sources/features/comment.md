@@ -21,9 +21,9 @@ comments.getList().forEach(c ->
 
 ```java
 ForumQuery.album("albumId")              // 本子评论
-ForumQuery.novel("novelId")              // 小说评论
-ForumQuery.novelChapter("novelId", "ch") // 小说章节评论
-ForumQuery.blog("blogId")               // 博客评论
+ForumQuery.novel("novelId")              // 小说评论，默认 NOVEL
+ForumQuery.novelChapter("novelId", "ch") // 小说章节评论，默认 NOVEL
+ForumQuery.blog("blogId")                // 博客评论，默认 BLOG
 ForumQuery.user("userId")                // 用户评论
 ```
 
@@ -33,6 +33,8 @@ ForumQuery.user("userId")                // 用户评论
 // 发表本子评论（需先登录）
 JmComment comment = client.postComment("1173049", "好看!");
 ```
+
+移动端发表或回复成功后，若服务端未返回新评论的 ID，`commentId()` 为空字符串。回复的父评论 ID 可通过 `parentCommentId()` 获取。
 
 ## 回复评论
 
