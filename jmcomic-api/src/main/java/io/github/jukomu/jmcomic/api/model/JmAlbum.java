@@ -26,7 +26,7 @@ public record JmAlbum(
          */
         String scrambleId,
         /*
-          添加时间（Unix 时间戳字符串），取自 API addtime 字段。
+          添加时间（Unix 秒）。移动端取 addtime，网页端取上架日期在 UTC+8 的零点。
          */
         String addTime,
         /*
@@ -83,7 +83,7 @@ public record JmAlbum(
          */
         List<JmPhotoMeta> photoMetas,
         /*
-          系列ID。"0" 表示单行本，非 "0" 表示多章节本子。
+          系列 ID。"0" 表示单行本，网页多章作品未提供系列 ID 时为空字符串。
          */
         String seriesId,
         /*
@@ -280,7 +280,7 @@ public record JmAlbum(
     /**
      * 获取系列ID。
      *
-     * @return 系列ID，"0" 表示单行本。
+     * @return 系列 ID，"0" 表示单行本，网页多章作品的系列 ID 未知时返回空字符串。
      */
     public String getSeriesId() {
         return seriesId;

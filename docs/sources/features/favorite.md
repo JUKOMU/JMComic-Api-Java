@@ -5,9 +5,9 @@
 ```java
 JmFavoritePage favPage = client.getFavorites(
         new FavoriteQuery.Builder()
-                .folderId(0)   // 文件夹ID
+                .folderId(0)   // 0 表示全部收藏
                 .page(1)       // 页码
-                .orderBy(FavoriteOrderBy.UPDATE_TIME) // 移动端按漫画更新时间倒序
+                .orderBy(FavoriteOrderBy.UPDATE_TIME) // 按漫画更新时间倒序
                 .build());
 
 System.out.println("总数: " + favPage.getTotalItems());
@@ -15,7 +15,7 @@ favPage.getContent().forEach(meta ->
         System.out.printf("[%s] %s%n", meta.id(), meta.title()));
 ```
 
-移动端默认按收藏时间倒序（`FavoriteOrderBy.FAVORITE_TIME`）。使用 `JmApiClient.getFavorites(query, true)` 时，缓存按收藏夹、页码和排序分别读取。
+两端默认按收藏时间倒序（`FavoriteOrderBy.FAVORITE_TIME`）。网页端和 `JmApiClient.getFavorites(query, true)` 按收藏夹、页码和排序分别读取缓存。
 
 ## 切换收藏状态
 

@@ -14,6 +14,7 @@ import org.jsoup.select.Elements;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -39,8 +40,13 @@ public final class HtmlParser {
     public static final Pattern PATTERN_HTML_ALBUM_VIEWS = Pattern.compile("<span>(.*?)</span>\\n *<span>(次觀看|观看次数|次观看次数|次觀看次數|觀看次數|views)</span>");
     public static final Pattern PATTERN_HTML_SEARCH_TOTAL = Pattern.compile("<span class=\"text-white\">(\\d+)\\+?</span>(?=[^<]*?(?:搜索|結果|顯示|结果|显示))");
     public static final Pattern PATTERN_HTML_SEARCH_TOTAL2 = Pattern.compile("class=\"text-white\">(\\d+)</span>\\s*A漫\\.");
-    private static final Pattern PATTERN_PHOTO_ID = Pattern.compile("/photo/(\\d+)/?");
+    private static final Pattern PATTERN_ALBUM_NUMBER = Pattern.compile("禁漫[车車]\\s*[:：]\\s*(?:JM)?\\s*(\\d+)");
+    private static final Pattern PATTERN_EPISODE = Pattern.compile("^第\\s*(\\d+)\\s*[话話]");
+    private static final Pattern PATTERN_COMMENT_LEVEL = Pattern.compile("Lv\\.\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PATTERN_SEARCH_PAGE_TOTAL = Pattern.compile("共\\s*(\\d+|\\d{1,3}(?:,\\d{3})+)\\s*部");
+    private static final Pattern PATTERN_PUBLISH_DATE = Pattern.compile("上架日期\\s*[:：]\\s*(\\d{4}-\\d{2}-\\d{2})");
+    private static final Pattern PATTERN_FOLDER_NOTICE = Pattern.compile(
+            "toastr\\[['\"](success|error)['\"]\\]\\(\\s*\"(.*?)\"\\s*\\);?");
     private static final Pattern PATTERN_WEEK_ID = Pattern.compile("^/week/(\\d+)(?:[/?#]|$)");
     private static final Pattern PATTERN_TRACKING_TOTAL = Pattern.compile("[總总][數数]\\s*[:：]\\s*(\\d+)(?=\\s|/|$)");
 
@@ -64,15 +70,15 @@ public final class HtmlParser {
         Document doc = Jsoup.parse(decodedHtml);
 
         String id = parseAlbumId(doc);
+        List<JmPhotoMeta> chapters = parsePhotoMetas(doc, id);
 
         return new JmAlbum(
                 id,
                 ParseHelper.selectFirstTextOrNull(doc, "h1#book-name"),
                 ParseHelper.selectFirstTextOrEmpty(doc, "h2:contains(叙述：), h2:contains(敘述：)")
-                        .replace("叙述：", "").trim(),
+                        .replaceFirst("^[叙敘]述：", "").trim(),
                 extractVarFromScript(doc, "scramble_id"),
-                // 添加时间 (HTML 中为 "更新日期")
-                extractDate(doc, "更新日期"),
+                parsePublishTime(doc),
                 // 页数
                 parsePageCount(doc),
                 // 喜欢数
@@ -93,8 +99,8 @@ public final class HtmlParser {
                 // 相关作品
                 parseRelatedAlbums(doc),
                 // 章节列表
-                parsePhotoMetas(doc, id),
-                "0",                  // seriesId
+                chapters,
+                chapters.size() > 1 ? "" : "0", // 网页多章目录未提供可靠的系列 ID
                 "",
                 parseFavorite(doc, id), // isFavorite
                 parseLiked(doc, id),    // liked
@@ -125,20 +131,13 @@ public final class HtmlParser {
             return albumIdElement.attr("value");
         }
 
-        // 优先从PC布局的 h2 标签提取
-        Element h2Element = doc.selectFirst("div.col-lg-7 h2:contains(禁漫车：), div.col-lg-7 h2:contains(禁漫車：)");
-        if (h2Element != null && h2Element.parent() != null) {
-            Element parentDiv = h2Element.parent();
-            String fullText = parentDiv.text();
-            String id = fullText.replaceAll("[^0-9]", "");
-            if (!id.isEmpty()) {
-                return id;
+        // 桌面版车号可能在标题旁，只取车号标记后的数字，避免拼入日期或页数。
+        for (Element label : doc.select("div.col-lg-7 h2:contains(禁漫), span.number")) {
+            Element source = label.normalName().equals("h2") ? label.parent() : label;
+            Matcher number = PATTERN_ALBUM_NUMBER.matcher(source.text());
+            if (number.find()) {
+                return number.group(1);
             }
-        }
-        // 备用，从移动端布局的 span.number 提取
-        Element mobileIdElement = doc.selectFirst("span.number:contains(禁漫车：), pan.number:contains(禁漫車：)");
-        if (mobileIdElement != null) {
-            return mobileIdElement.text().replaceAll("[^0-9]", "");
         }
         throw new ParseResponseException("Could not parse album id.");
     }
@@ -167,27 +166,21 @@ public final class HtmlParser {
                         && value.equalsIgnoreCase(parts[1].trim()));
     }
 
-    private static String extractDate(Document doc, String key) {
-        // 优先尝试PC端结构
-        Element pcDateSpan = doc.selectFirst(String.format("div.col-lg-7 span:contains(%s)", key));
-        if (pcDateSpan != null) {
-            String[] parts = pcDateSpan.text().split(":");
-            if (parts.length > 1) {
-                return parts[1].trim();
-            }
+    /**
+     * 网页仅提供上架日期，按 UTC+8 当日零点换算为 Unix 秒。
+     */
+    private static String parsePublishTime(Document doc) {
+        String text = ParseHelper.selectFirstTextOrEmpty(doc, "span:containsOwn(上架日期), p:containsOwn(上架日期)");
+        Matcher match = PATTERN_PUBLISH_DATE.matcher(text);
+        if (!match.find()) {
+            return "";
         }
-
-        // 备用移动端结构
-        Element mobileDateP = doc.selectFirst(String.format("div.hidden-lg p:contains(%s)", key));
-        if (mobileDateP != null) {
-            String[] parts = mobileDateP.text().split(":");
-            if (parts.length > 1) {
-                return parts[1].trim();
-            }
+        try {
+            LocalDate date = LocalDate.parse(match.group(1));
+            return Long.toString(date.atStartOfDay().toEpochSecond(ZoneOffset.ofHours(8)));
+        } catch (DateTimeParseException e) {
+            throw new ParseResponseException("上架日期无效", e);
         }
-
-        // 如果找不到，返回空字符串或抛出异常
-        return "";
     }
 
     private static int parsePageCount(Document doc) {
@@ -214,34 +207,14 @@ public final class HtmlParser {
 
 
     private static String extractViewsCount(Document doc) {
-        // 优先PC端结构
-        if (PATTERN_HTML_ALBUM_VIEWS.matcher(doc.text()).find()) {
-            return PATTERN_HTML_ALBUM_VIEWS.matcher(doc.text()).group(0);
+        // 桌面版将浏览量和单位放在相邻的两个 span 中，保留 K、M 等显示单位。
+        Element label = doc.selectFirst("div.col-lg-7 span:matchesOwn(^(?:次[观觀]看|次?[观觀]看次[数數]|views)$)");
+        Element count = label == null ? null : label.previousElementSibling();
+        if (count != null && !count.text().isBlank()) {
+            return count.text();
         }
-        Element pcContainer = doc.selectFirst("div.col-lg-7 span:has(span:matches(次觀看|观看次数|次观看次数|次觀看次數|觀看次數|views))");
-        if (pcContainer != null) {
-            // 在这个容器内，第一个 span 就是我们想要的数字
-            Element valueElement = pcContainer.selectFirst("span");
-            if (valueElement != null && StringUtils.isNotBlank(valueElement.text())) {
-                if (PATTERN_HTML_ALBUM_VIEWS.matcher(valueElement.text()).find()) {
-                    return PATTERN_HTML_ALBUM_VIEWS.matcher(valueElement.text()).group(0);
-                }
-            }
-        }
-
-        // 备用移动端结构
-        Element mobileIconElement = doc.selectFirst("div.hidden-lg i.fa-eye");
-        if (mobileIconElement != null && mobileIconElement.nextElementSibling() != null) {
-            Element valueElement = mobileIconElement.nextElementSibling();
-            if (valueElement != null) {
-                return valueElement.text();
-            }
-        }
-
-        // 如果都找不到，返回 "0"
-        return "0";
+        return StringUtils.defaultIfBlank(ParseHelper.selectFirstTextOrNull(doc, "div.hidden-lg i.fa-eye + *"), "0");
     }
-
 
     private static List<String> parseTagLikeList(Element root, String type, String fieldName) {
         // 这个选择器对PC和移动端都有效
@@ -249,56 +222,57 @@ public final class HtmlParser {
     }
 
     private static List<JmAlbumMeta> parseRelatedAlbums(Element root) {
-        // 选择所有 "相关A漫" 列表下的卡片
-        Elements items = root.select("#related_comics div.p-b-15");
-        return items.stream()
-                .map(item -> {
-                    Element link = item.selectFirst("a");
-                    Element titleElement = item.selectFirst("h3");
-                    Element authorElement = item.selectFirst("div.title-truncate > a");
-
-                    if (link == null || titleElement == null) {
-                        return null;
-                    }
-
-                    String id = extractIdFromUrl(link.attr("href"));
-                    String title = titleElement.text();
-                    List<String> authors = (authorElement != null) ? List.of(authorElement.text()) : List.of();
-
-                    // 提取相关作品卡片上的tags
-                    List<String> tags = item.select("div.tags a.tag").stream()
-                            .map(Element::text)
-                            .collect(Collectors.toList());
-
-                    return new JmAlbumMeta(id, title, authors, tags);
-                })
-                .filter(Objects::nonNull)
-                .collect(Collectors.toList());
+        List<JmAlbumMeta> result = new ArrayList<>();
+        // 轮播中的操作按钮、广告也可能有链接，只保留有漫画详情链接的作品卡片。
+        for (Element card : root.select("#related_comics ul.owl-comic-block > div")) {
+            String href = ParseHelper.selectFirstAttrOrEmpty(card, ".thumb-overlay-albums a[href*=/album/]", "href");
+            String id = extractIdFromUrl(href);
+            Element title = card.selectFirst("h3");
+            if (id.isEmpty() || title == null) {
+                continue;
+            }
+            List<String> authors = ParseHelper.selectAllText(card,
+                    "div.title-truncate:not(.tags) a[href~=[?&]main_tag=2(?:&|$)]");
+            List<String> tags = ParseHelper.selectAllText(card, "div.tags a.tag");
+            result.add(new JmAlbumMeta(id, title.text(), authors, tags, null, null, parseCardCategory(card), null));
+        }
+        return result;
     }
 
     private static List<JmPhotoMeta> parsePhotoMetas(Element root, String albumId) {
-        Elements items = root.select("div.episode-list-box > ul.episode-ul > li > a");
+        // 新旧目录可能同时包含桌面和移动布局，按章节 ID 去重，按页面标注的章号排序。
+        Elements items = root.select("div.episode > ul.btn-toolbar > a[data-album], "
+                + "div.episode-list-box > ul.episode-ul > li > a[data-album]");
         if (items.isEmpty()) {
-            // 对于单章本，创建一个虚拟的章节指向自身
-            String title = ParseHelper.selectFirstTextOrNull(root, "#book-name");
-            return List.of(new JmPhotoMeta(albumId, title, 1));
+            return List.of(new JmPhotoMeta(albumId, ParseHelper.selectFirstTextOrNull(root, "#book-name"), 1));
         }
 
-        List<JmPhotoMeta> metas = new ArrayList<>();
+        Map<String, JmPhotoMeta> chapters = new LinkedHashMap<>();
         for (Element item : items) {
-            String title = item.text().replaceAll("第[\\d\\s]+[话話]", "").trim();
-            if (title.isEmpty()) {
-                // 兼容只有序号没有标题的情况
-                title = item.text().trim();
+            String id = item.attr("data-album").trim();
+            if (id.isEmpty()) {
+                throw new ParseResponseException("章节目录缺少章节 ID");
             }
-            metas.add(new JmPhotoMeta(
-                    item.attr("data-album"),
-                    title,
-                    ParseHelper.parseIntOrDefault(item.selectFirst("span").text(), metas.size() + 1)
-            ));
+            if (chapters.containsKey(id)) {
+                continue;
+            }
+            Element heading = item.selectFirst("h3.h2_series");
+            String text = heading == null ? item.text() : heading.ownText();
+            Matcher episode = PATTERN_EPISODE.matcher(text);
+            int order;
+            String title;
+            if (episode.find()) {
+                order = ParseHelper.parseRequiredInt(episode.group(1), "章节序号无效");
+                title = StringUtils.defaultIfBlank(text.substring(episode.end()).trim(), text);
+            } else {
+                // 旧版目录的章号单独放在 span 中。
+                order = ParseHelper.parseIntOrDefault(ParseHelper.selectFirstTextOrNull(item, "span"), chapters.size() + 1);
+                title = text;
+            }
+            chapters.put(id, new JmPhotoMeta(id, title, order));
         }
-        // 章节列表可能是倒序的，需要反转
-        Collections.reverse(metas);
+        List<JmPhotoMeta> metas = new ArrayList<>(chapters.values());
+        metas.sort(Comparator.comparingInt(JmPhotoMeta::sortOrder));
         return metas;
     }
 
@@ -314,10 +288,10 @@ public final class HtmlParser {
                 .orElse("");
     }
 
+    private static final Pattern PATTERN_CONTENT_ID = Pattern.compile("/(?:album|photo|novel)/(\\d+)");
+
     private static String extractIdFromUrl(String url) {
-        // 从 "/album/12345" 或 "/photo/12345" 中提取ID
-        Pattern pattern = Pattern.compile("/(?:album|photo)/(\\d+)");
-        Matcher matcher = pattern.matcher(url);
+        Matcher matcher = PATTERN_CONTENT_ID.matcher(url);
         if (matcher.find()) {
             return matcher.group(1);
         }
@@ -345,17 +319,11 @@ public final class HtmlParser {
             isSingleAlbum = true;
         }
 
-        // 从 <meta> 和 <title> 标签中提取信息
         String title = parsePhotoTitle(doc);
-        List<String> tags = parsePhotoTags(doc);
+        // 只读取明确标记的标签，页面 keywords 还含有站点推广词。
+        List<String> tags = ParseHelper.selectAllText(doc, "span[data-type=tags] a");
 
-        // 从图片标签中提取图片域名和查询参数
-        String imageUrlTemplate = parseImageUrlTemplate(doc, photoId);
-        String queryParams = extractQueryParamsFromUrl(
-                doc.selectFirst("img#album_photo_0, img[data-page='0']").attr("data-original")
-        );
-
-        List<JmImage> images = buildImageList(photoId, scrambleId, imageUrlTemplate, queryParams, pageArrJson);
+        List<JmImage> images = buildImageList(photoId, scrambleId, doc, pageArrJson);
 
         return new JmPhoto(
                 photoId,
@@ -376,11 +344,6 @@ public final class HtmlParser {
         return (separatorIndex != -1) ? fullTitle.substring(0, separatorIndex).trim() : fullTitle;
     }
 
-    private static List<String> parsePhotoTags(Document doc) {
-        String keywords = doc.selectFirst("meta[name=keywords]").attr("content");
-        return List.of(keywords.split(","));
-    }
-
     private static String parseImageUrlTemplate(Document doc, String photoId) {
         // 尝试从一个特殊的 "blank.jpg" 图片的 src 中提取图片域名前缀
         Element blankImg = doc.selectFirst("img[src*='/media/albums/blank.jpg']");
@@ -395,34 +358,29 @@ public final class HtmlParser {
         throw new ParseResponseException("Could not determine the image URL template from photo page.");
     }
 
-    private static String extractQueryParamsFromUrl(String url) {
-        if (url == null) return null;
-        int queryIndex = url.indexOf('?');
-        return (queryIndex != -1) ? url.substring(queryIndex + 1) : null;
-    }
-
-    private static List<JmImage> buildImageList(String photoId, String scrambleId, String urlTemplate, String queryParams, String pageArrJson) {
-        try {
-            JsonArray jsonArray = JsonParser.parseString(pageArrJson).getAsJsonArray();
-            List<String> filenames = new ArrayList<>();
-            for (JsonElement element : jsonArray) {
-                filenames.add(element.getAsString());
+    private static List<JmImage> buildImageList(String photoId, String scrambleId, Document doc, String pageArrJson) {
+        String urlTemplate = parseImageUrlTemplate(doc, photoId);
+        // page_arr 决定图片顺序，data-page 从 0 开始。没有查询参数的图片不继承首图参数。
+        Map<Integer, String> queries = new HashMap<>();
+        for (Element image : doc.select("img[data-page][data-original], img#album_photo_0[data-original]")) {
+            String url = image.attr("data-original");
+            int query = url.indexOf('?');
+            if (query >= 0) {
+                int page = image.hasAttr("data-page")
+                        ? ParseHelper.parseRequiredInt(image.attr("data-page"), "章节图片页码无效") : 0;
+                queries.put(page, url.substring(query + 1));
             }
-
-            List<JmImage> images = new ArrayList<>();
-            for (int i = 0; i < filenames.size(); i++) {
-                String filename = filenames.get(i);
-                images.add(new JmImage(
-                        photoId,
-                        scrambleId,
-                        filename,
-                        String.format(urlTemplate, photoId, filename),
-                        queryParams,
-                        i + 1
-                ));
+        }
+        try {
+            JsonArray files = JsonParser.parseString(pageArrJson).getAsJsonArray();
+            List<JmImage> images = new ArrayList<>(files.size());
+            for (int i = 0; i < files.size(); i++) {
+                String filename = files.get(i).getAsString();
+                images.add(new JmImage(photoId, scrambleId, filename,
+                        String.format(urlTemplate, photoId, filename), queries.get(i), i + 1));
             }
             return images;
-        } catch (Exception e) {
+        } catch (JsonParseException | IllegalStateException | UnsupportedOperationException e) {
             throw new ParseResponseException("Failed to parse page_arr JSON for photo: " + photoId, e);
         }
     }
@@ -473,7 +431,7 @@ public final class HtmlParser {
                 return ParseHelper.parseRequiredInt(count.group(1).replace(",", ""), "搜索总数格式异常");
             }
         }
-        if (empty && doc.selectFirst(".well-sm .text-danger:matches(^查[無无]\\s*A漫)") != null) {
+        if (empty && doc.selectFirst(".well-sm .text-danger:matches(^(?:查[無无]|没发现|沒發現)\\s*A漫)") != null) {
             return 0;
         }
         throw new ParseResponseException("缺少搜索结果总数或空结果提示");
@@ -487,9 +445,18 @@ public final class HtmlParser {
         for (Element card : cards) {
             List<String> authors = ParseHelper.selectAllText(card, ".title-truncate:not(.tags):not(.video-title) a");
             List<String> tags = ParseHelper.selectAllText(card, "div.tags a");
-            items.add(new JmAlbumMeta(extractCardId(card), extractCardTitle(card), authors, tags));
+            items.add(new JmAlbumMeta(extractCardId(card), extractCardTitle(card), authors, tags,
+                    null, null, parseCardCategory(card), null));
         }
         return items;
+    }
+
+    /**
+     * 网页卡片只展示分类标题，没有对应的数字分类 ID。
+     */
+    private static JmCategoryMeta parseCardCategory(Element card) {
+        String title = ParseHelper.selectFirstTextOrEmpty(card, ".label-category");
+        return title.isEmpty() ? null : new JmCategoryMeta("", title);
     }
 
     /**
@@ -518,19 +485,19 @@ public final class HtmlParser {
         return title;
     }
 
+    private static String extractCardCover(Element card) {
+        return extractCoverUrl(card.selectFirst("a[href*=/album/] img"));
+    }
+
     /**
      * 优先读取延迟加载的封面地址，保留相对路径和查询参数。无封面时返回空字符串。
      */
-    private static String extractCardCover(Element card) {
-        Element image = card.selectFirst("a[href*=/album/] img");
+    private static String extractCoverUrl(Element image) {
         if (image == null) {
             return "";
         }
-        String original = image.attr("data-original");
-        if (!original.isEmpty()) {
-            return original;
-        }
-        return StringUtils.defaultIfEmpty(image.attr("data-src"), image.attr("src"));
+        return StringUtils.defaultIfBlank(image.attr("data-original"),
+                StringUtils.defaultIfBlank(image.attr("data-src"), image.attr("src")));
     }
 
     /**
@@ -545,7 +512,6 @@ public final class HtmlParser {
 
         List<JmAlbumMeta> items = new ArrayList<>(cards.size());
         for (Element card : cards) {
-            String category = ParseHelper.selectFirstTextOrEmpty(card, ".label-category");
             items.add(new JmAlbumMeta(
                     extractCardId(card),
                     extractCardTitle(card),
@@ -553,7 +519,7 @@ public final class HtmlParser {
                     Collections.emptyList(),
                     "",
                     extractCardCover(card),
-                    category.isEmpty() ? null : new JmCategoryMeta("", category),
+                    parseCardCategory(card),
                     null
             ));
         }
@@ -638,19 +604,12 @@ public final class HtmlParser {
                     Element container = thumb.parent();
                     Element link = thumb.selectFirst("a");
                     if (link == null) continue;
-                    String albumId = extractIdFromUrl(link.attr("href"));
                     Element img = link.selectFirst("img");
-                    String albumTitle = img != null ? img.attr("title") : "";
-                    String cover = "";
-                    if (img != null) {
-                        String dataSrc = img.attr("data-src");
-                        cover = dataSrc.isEmpty() ? img.attr("src") : dataSrc;
-                    }
                     List<String> authors = ParseHelper.selectAllText(container, "div.title-truncate-index.hidden-xs a");
                     Map<String, Object> card = new HashMap<>();
-                    card.put("id", albumId);
-                    card.put("title", albumTitle);
-                    card.put("cover", cover);
+                    card.put("id", extractIdFromUrl(link.attr("href")));
+                    card.put("title", img != null ? img.attr("title") : "");
+                    card.put("cover", extractCoverUrl(img));
                     card.put("authors", authors);
                     content.add(card);
                 }
@@ -748,7 +707,11 @@ public final class HtmlParser {
      * @return 一个 JmFavoritePage 对象。
      */
     public static JmFavoritePage parseFavoritePage(String html, int currentPage) {
-        Document doc = Jsoup.parse(html);
+        Document doc = parseBusinessPage(html);
+        Element activeFolder = doc.selectFirst("div#folder_list li.active");
+        if (activeFolder == null) {
+            throw new ParseResponseException("收藏夹页面缺少当前收藏夹");
+        }
 
         int totalItems = parseFavoriteTotalItems(doc);
         int totalPages = (totalItems == 0) ? 0 : (int) Math.ceil((double) totalItems / JmConstants.PAGE_SIZE_FAVORITE);
@@ -766,38 +729,45 @@ public final class HtmlParser {
         // 解析当前页的收藏内容
         List<JmAlbumMeta> content = parseFavoriteCard(doc);
 
-        // 解析当前所在收藏夹的名称和ID
-        String[] nameAndId = parseFavoriteFolderNameAndId(doc);
+        return new JmFavoritePage(activeFolder.text().trim(), parseFavoriteFolderId(activeFolder),
+                currentPage, totalItems, totalPages, content, folderList);
+    }
 
-        return new JmFavoritePage(nameAndId[0], Integer.parseInt(nameAndId[1]), currentPage, totalItems, totalPages, content, folderList);
+    /**
+     * 只检查操作后独立输出的通知脚本，忽略通用脚本中的回调定义和登录欢迎语。
+     */
+    public static JmFavoriteFolderResult parseFavoriteFolderResult(String html) {
+        Document doc = parseBusinessPage(html);
+        String success = null;
+        for (Element script : doc.select("script:not([src])")) {
+            Matcher notice = PATTERN_FOLDER_NOTICE.matcher(script.data().trim());
+            if (!notice.matches()) {
+                continue;
+            }
+            String message = notice.group(2);
+            if ("error".equals(notice.group(1))) {
+                throw new ResponseException(message);
+            }
+            if (!message.startsWith("Welcome ")) {
+                success = message;
+            }
+        }
+        if (success == null) {
+            throw new ResponseException("无法确认收藏夹操作成功");
+        }
+        return new JmFavoriteFolderResult("ok", success);
     }
 
     private static int parseFavoriteTotalItems(Document doc) {
-        Element totalElement = doc.selectFirst("div.container " +
-                "> div.row " +
-                "> div.col-md-6 " +
-                "> div.panel " +
-                "> div.panel-heading " +
-                "> div.pull-left").nextElementSibling();
-        if (totalElement != null) {
-            Matcher matcher = Pattern.compile(":\\s*(\\d+)/").matcher(totalElement.text().replaceAll("\\s", ""));
-            if (matcher.find()) {
-                return Integer.parseInt(matcher.group(1));
-            }
-        }
-        return 0;
+        String heading = doc.select(".panel-heading").text();
+        String total = ParseHelper.extractByRegex(heading, PATTERN_TRACKING_TOTAL, "收藏总数");
+        return ParseHelper.parseRequiredInt(total, "收藏总数无效");
     }
 
     private static List<JmAlbumMeta> parseFavoriteCard(Document doc) {
-        Element panelBodyElement = doc.selectFirst("div.container " +
-                "> div.row " +
-                "> div.col-md-6 " +
-                "> div.panel " +
-                "> div.panel-body ");
-
         List<JmAlbumMeta> albumList = new ArrayList<>();
 
-        Elements albumDivs = panelBodyElement.select("div[id^=favorites_album_]");
+        Elements albumDivs = doc.select(".panel-body div[id^=favorites_album_]");
 
         for (Element albumDiv : albumDivs) {
             String fullId = albumDiv.id();
@@ -823,9 +793,12 @@ public final class HtmlParser {
      * @return 一个 JmAlbumMeta 列表。
      */
     public static List<JmAlbumMeta> parseWatchHistory(String html) {
-        Document doc = Jsoup.parse(html);
+        Element form = parseBusinessPage(html).selectFirst("form#watch_form");
+        if (form == null) {
+            throw new ParseResponseException("缺少观看历史表单");
+        }
         List<JmAlbumMeta> albumList = new ArrayList<>();
-        Elements albumDivs = doc.select("form#watch_form div[id^=watchlist_album_]");
+        Elements albumDivs = form.select("div[id^=watchlist_album_]");
         for (Element albumDiv : albumDivs) {
             String albumId = albumDiv.id().replace("watchlist_album_", "");
             String title = "";
@@ -838,27 +811,21 @@ public final class HtmlParser {
         return albumList;
     }
 
-    private static String[] parseFavoriteFolderNameAndId(Document doc) {
-        Element activeLi = doc.selectFirst("div#folder_list li.active");
-        String name = activeLi.text().trim();
-        Element parentA = activeLi.parent();
-        String id;
-        if (parentA != null && parentA.tagName().equals("a")) {
-            String href = parentA.attr("href");
-            if (href != null && href.contains("folder=")) {
-                try {
-                    id = href.split("folder=")[1];
-                } catch (ArrayIndexOutOfBoundsException e) {
-                    // 异常处理：防止 URL 是 "...?folder=" 这种没有值的情况
-                    id = "0";
-                }
-            } else {
-                id = "0";
-            }
-        } else {
-            id = "0";
+    /**
+     * 收藏夹链接可同时包含页码和文件夹 ID，未指定文件夹时表示全部。
+     */
+    private static int parseFavoriteFolderId(Element activeFolder) {
+        Element link = activeFolder.closest("a[href]");
+        if (link == null) {
+            return 0;
         }
-        return new String[]{name, id};
+        // 使用固定基址解析相对链接，仅取查询参数。
+        HttpUrl url = HttpUrl.get("https://localhost/").resolve(link.attr("href"));
+        if (url == null) {
+            throw new ParseResponseException("收藏夹链接无效");
+        }
+        String folder = url.queryParameter("folder");
+        return StringUtils.isEmpty(folder) ? 0 : ParseHelper.parseRequiredInt(folder, "收藏夹 ID 无效");
     }
 
     /**
@@ -869,23 +836,27 @@ public final class HtmlParser {
      * @return 评论列表
      */
     public static JmCommentList parseAlbumCommentsAjax(String responseHtml, String albumId) {
-        Document doc = Jsoup.parse(responseHtml);
-        String domain = extractDomain(doc);
-        List<JmComment> comments = parseTimelineComments(doc, albumId, domain);
+        return parseAlbumCommentsAjax(responseHtml, albumId, "");
+    }
+
+    /**
+     * 使用实际响应地址解析相对头像链接；独立解析 HTML 时可从绝对用户链接取得站点。
+     */
+    public static JmCommentList parseAlbumCommentsAjax(String responseHtml, String albumId, String responseUrl) {
+        Document doc = parseBusinessPage(responseHtml);
+        if (!responseUrl.isEmpty()) {
+            doc.setBaseUri(responseUrl);
+        } else {
+            Element user = doc.selectFirst("a[href^=https://][href*=/user/]");
+            if (user != null) {
+                doc.setBaseUri(user.attr("href"));
+            }
+        }
+        List<JmComment> comments = parseTimelineComments(doc, albumId);
         return new JmCommentList(comments.size(), comments);
     }
 
-    private static String extractDomain(Document doc) {
-        Element userLink = doc.selectFirst("a[href^=https://][href*=/user/]");
-        if (userLink != null) {
-            String href = userLink.attr("href");
-            int pathStart = href.indexOf("/", "https://".length());
-            return pathStart > 0 ? href.substring(0, pathStart) : href;
-        }
-        return "";
-    }
-
-    private static List<JmComment> parseTimelineComments(Document doc, String albumId, String domain) {
+    private static List<JmComment> parseTimelineComments(Document doc, String albumId) {
         Elements timelines = doc.select(".timeline-panel > .panel-body > .timeline[data-cid]");
         if (timelines.isEmpty()) {
             timelines = doc.select("body > .timeline[data-cid], body > div > .timeline[data-cid], .timeline[data-cid]:not(.other-timelines .timeline)");
@@ -897,12 +868,12 @@ public final class HtmlParser {
             if (commentId.isEmpty() || !seen.add(commentId)) {
                 continue;
             }
-            comments.add(parseTimelineComment(timeline, albumId, "", domain));
+            comments.add(parseTimelineComment(timeline, albumId, ""));
         }
         return comments;
     }
 
-    private static JmComment parseTimelineComment(Element timeline, String albumId, String parentCommentId, String domain) {
+    private static JmComment parseTimelineComment(Element timeline, String albumId, String parentCommentId) {
         String commentId = timeline.attr("data-cid").trim()
                 .replace("{", "").replace("}", "");
         Element left = timeline.selectFirst("> .timeline-left");
@@ -920,13 +891,13 @@ public final class HtmlParser {
         }
         String nickname = right != null ? ParseHelper.selectFirstTextOrNull(right, ".timeline-username") : "";
         String photo = "";
-        if (avatar != null) {
-            String src = avatar.attr("src");
-            if (StringUtils.isNotBlank(src) && StringUtils.isNotBlank(domain)) {
-                photo = domain + src;
-            }
+        if (avatar != null && !avatar.attr("src").isBlank()) {
+            // 独立解析时若没有可用的站点地址，保留原始相对路径。
+            photo = StringUtils.defaultIfEmpty(avatar.absUrl("src"), avatar.attr("src"));
         }
-        String expinfo = left != null ? ParseHelper.selectFirstTextOrNull(left, ".timeline-user-level") : "";
+        String expinfo = left != null ? ParseHelper.selectFirstTextOrEmpty(left, ".timeline-user-level") : "";
+        Matcher level = PATTERN_COMMENT_LEVEL.matcher(expinfo);
+        Integer levelNumber = level.matches() ? ParseHelper.parseRequiredInt(level.group(1), "评论等级无效") : null;
         String postDate = right != null ? ParseHelper.selectFirstTextOrNull(right, ".timeline-date") : "";
 
         Element contentElement = right != null ? right.selectFirst(".timeline-content") : null;
@@ -935,16 +906,7 @@ public final class HtmlParser {
 
         List<JmComment> replies = new ArrayList<>();
         for (Element reply : timeline.select(".other-timelines > .timeline[data-cid]")) {
-            replies.add(parseTimelineComment(reply, albumId, commentId, domain));
-        }
-
-        String photoId = "";
-        Element photoLink = right != null ? right.selectFirst(".timeline-ft a[href*=/photo/]") : null;
-        if (photoLink != null) {
-            Matcher matcher = PATTERN_PHOTO_ID.matcher(photoLink.attr("href"));
-            if (matcher.find()) {
-                photoId = matcher.group(1);
-            }
+            replies.add(parseTimelineComment(reply, albumId, commentId));
         }
 
         boolean spoiler = right != null && right.selectFirst(".disclose") != null;
@@ -959,11 +921,11 @@ public final class HtmlParser {
                 postDate,
                 photo,
                 expinfo,
-                JmCommentExpInfo.empty(expinfo),
+                new JmCommentExpInfo(expinfo, "", levelNumber, null, "", null, "", List.of()),
                 albumId,
                 "",
                 "",
-                photoId,
+                "", // ncid 仅用于小说章节，漫画评论不填写。
                 "JM" + albumId,
                 0,
                 "",

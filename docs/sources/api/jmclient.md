@@ -60,7 +60,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 
 | 方法 | 返回类型 | 说明 |
 |------|----------|------|
-| `getFavorites(FavoriteQuery)` | `JmFavoritePage` | 按收藏夹和页码查询，移动端支持按收藏时间或更新时间排序 |
+| `getFavorites(FavoriteQuery)` | `JmFavoritePage` | 按收藏夹和页码查询，支持按收藏时间或更新时间排序 |
 | `toggleAlbumFavorite(String, String)` | `void` | 切换收藏状态 |
 | `manageFavoriteFolder(...)` | `JmFavoriteFolderResult` | 管理收藏文件夹 |
 | `getTagsFavorite()` | `List<JmTagFavorite>` | 获取收藏标签 |

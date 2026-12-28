@@ -49,7 +49,7 @@ public final class FavoriteQuery {
     }
 
     /**
-     * 获取移动端收藏列表的排序方式。
+     * 获取收藏列表的排序方式。
      */
     public FavoriteOrderBy getOrderBy() {
         return orderBy;
@@ -64,7 +64,7 @@ public final class FavoriteQuery {
         private FavoriteOrderBy orderBy = FavoriteOrderBy.FAVORITE_TIME;
 
         /**
-         * 设置移动端收藏排序，默认按收藏时间倒序。
+         * 设置收藏排序，默认按收藏时间倒序。
          */
         public Builder orderBy(FavoriteOrderBy orderBy) {
             this.orderBy = orderBy;
