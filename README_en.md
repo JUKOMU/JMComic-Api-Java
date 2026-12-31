@@ -256,7 +256,7 @@ JmConfiguration config = new JmConfiguration.Builder()
         .downloadThreadPoolSize(12)             // Download thread pool size
         .cacheSize(100 * 1024 * 1024)           // Cache size (Bytes)
         .closeTimeoutMs(30_000)                 // Close timeout (ms)
-        .domainProbeIntervalMs(600_000)         // Domain probe interval (ms)
+        .domainProbeIntervalMs(600_000)         // Domain probe interval (ms), 0 disables background probes
         .domainProbeTimeoutMs(3000)             // Domain probe timeout (ms)
         .build();
 ```

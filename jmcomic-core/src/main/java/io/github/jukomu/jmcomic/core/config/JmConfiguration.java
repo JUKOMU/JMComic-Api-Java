@@ -251,6 +251,13 @@ public final class JmConfiguration {
             return this;
         }
 
+        /**
+         * 设置后台域名复探间隔，默认 10 分钟。设为 0 时仍保留初始化探活和手动探活。
+         *
+         * @param intervalMs 复探间隔（毫秒），0 表示关闭后台复探
+         * @return 当前构建器
+         * @throws IllegalArgumentException 间隔为负数时抛出
+         */
         public Builder domainProbeIntervalMs(long intervalMs) {
             if (intervalMs < 0) throw new IllegalArgumentException("Domain probe interval must be non-negative.");
             this.domainProbeIntervalMs = intervalMs;

@@ -3,6 +3,7 @@ package io.github.jukomu.jmcomic.core.net.model;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.reflect.TypeToken;
+import io.github.jukomu.jmcomic.api.exception.NetworkException;
 import io.github.jukomu.jmcomic.core.util.JsonUtils;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
@@ -10,7 +11,6 @@ import okhttp3.ResponseBody;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
@@ -114,6 +114,7 @@ public class CommonResponse {
      * 获取响应的原始字节内容
      *
      * @return 字节数组
+     * @throws NetworkException 读取响应体或解压 GZIP 数据时发生 I/O 错误
      */
     public byte[] getContent() {
         // 实现一次性读取和缓存
@@ -141,7 +142,7 @@ public class CommonResponse {
                         // 如果响应已被关闭，返回空内容
                         cachedContent = new byte[0];
                     } catch (IOException e) {
-                        throw new UncheckedIOException(e);
+                        throw new NetworkException("Failed to read response body", e);
                     }
                 }
             }

@@ -27,7 +27,7 @@ public record JmNovelComment(
         String username,
         /* 用户昵称 */
         String nickname,
-        /* 用户头像URL */
+        /* 用户头像URL，未提供时为空字符串 */
         String photo,
         /* 用户性别 */
         String gender,
@@ -134,7 +134,7 @@ public record JmNovelComment(
     /**
      * 获取用户头像URL
      *
-     * @return 头像URL
+     * @return 完整头像URL，未提供时为空字符串
      */
     public String getPhoto() {
         return photo;

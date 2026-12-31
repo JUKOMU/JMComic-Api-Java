@@ -26,7 +26,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.io.UncheckedIOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -168,7 +167,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
                 domainManager.mergeDomains(newDomains);
                 logger.info("已合并 API 域名，候选共 {} 条", domainManager.getDomains().size());
                 return;
-            } catch (JmComicException | UncheckedIOException e) {
+            } catch (JmComicException e) {
                 logger.warn("从 {} 获取域名列表失败: {}", url, e.getMessage());
             }
         }
@@ -2396,8 +2395,6 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
             return result;
         } catch (IOException e) {
             throw new NetworkException("Request failed due to I/O error", e);
-        } catch (UncheckedIOException e) {
-            throw new NetworkException("Failed to read API response", e.getCause());
         }
     }
 

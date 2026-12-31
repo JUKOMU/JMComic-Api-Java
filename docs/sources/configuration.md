@@ -45,7 +45,7 @@ JmConfiguration config = new JmConfiguration.Builder()
 | `downloadThreadPoolSize` | `int` | CPU 核心数 | `-1` 表示使用默认值 |
 | `cacheSize` | `int` | 100MB | 响应缓存大小（Byte） |
 | `closeTimeoutMs` | `long` | 60000 | 关闭时等待进行中任务完成 |
-| `domainProbeIntervalMs` | `long` | 600000 | 后台域名探活间隔 |
+| `domainProbeIntervalMs` | `long` | 600000 | 后台域名复探间隔（毫秒），设为 `0` 关闭后台复探，保留初始化探活和手动探活 |
 | `domainProbeTimeoutMs` | `long` | 3000 | 单条线路的 HEAD 探活超时，包含初次探活、复探和延迟测量 |
 
 `apiDomains` 和 `htmlDomains` 只填写主机名，不带协议、端口或路径。客户端使用 HTTPS。

@@ -232,10 +232,12 @@ public abstract class BaseDownloadTask implements Runnable {
                         || to == TaskState.FAILED;
 
             case QUEUED:
+                // 通知入队后，执行器仍可能拒绝接收任务。
                 return to == TaskState.RUNNING
                         || to == TaskState.PAUSED
                         || to == TaskState.CANCELLING
                         || to == TaskState.CANCELLED
+                        || to == TaskState.FAILED
                         || to == TaskState.SKIPPED;
 
             case RUNNING:

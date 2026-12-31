@@ -324,14 +324,18 @@ public final class JmDomainManager {
      * 如果某域名恢复可达，则将其失败计数归零，使其自动回到可用池。
      *
      * @param probe      探活实现
-     * @param intervalMs 复探间隔（毫秒）
+     * @param intervalMs 复探间隔（毫秒），0 表示不启动后台复探
+     * @throws IllegalArgumentException 间隔为负数时抛出
      */
     public synchronized void startPeriodicProbe(DomainProbe probe, long intervalMs) {
+        if (intervalMs < 0) {
+            throw new IllegalArgumentException("Domain probe interval must be non-negative.");
+        }
         if (initializationState == InitializationState.FAILED || initializationState == InitializationState.CLOSED) {
             return;
         }
-        if (probeScheduler != null) {
-            return; // 已经启动
+        if (intervalMs == 0 || probeScheduler != null) {
+            return;
         }
         probeScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "domain-probe-scheduler");

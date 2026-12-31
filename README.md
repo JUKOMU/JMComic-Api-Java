@@ -261,7 +261,7 @@ JmConfiguration config = new JmConfiguration.Builder()
         .downloadThreadPoolSize(12)             // 下载线程池大小
         .cacheSize(100 * 1024 * 1024)           // 缓存大小 (Byte)
         .closeTimeoutMs(30_000)                 // 关闭超时 (ms)
-        .domainProbeIntervalMs(600_000)         // 域名探活间隔 (ms)
+        .domainProbeIntervalMs(600_000)         // 域名复探间隔 (ms)，0 关闭后台复探
         .domainProbeTimeoutMs(3000)             // 域名探活超时 (ms)
         .build();
 ```
