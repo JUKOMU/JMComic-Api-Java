@@ -35,19 +35,21 @@ DownloadResult result = client.download(album)
 
 | 方法 | 说明 |
 |------|------|
-| `withPath(Path)` | 指定下载目录 |
+| `withPath(Path)` | 指定下载目录，下载章节时无需请求本子详情 |
 | `withProgress(Consumer<DownloadProgress>)` | 注册进度回调 |
 | `withExecutor(ExecutorService)` | 指定线程池 |
 | `execute()` | 执行下载，返回 `DownloadResult` |
 
 ## 下载结果
 
-`DownloadResult` 包含详情：
+`DownloadResult` 分别记录章节详情获取失败和图片下载失败。任一项失败时，`isAllSuccess()` 返回 `false`。
 
 ```java
 if (result.isAllSuccess()) {
     System.out.println("全部成功，共 " + result.getSuccessfulFiles().size() + " 张");
 } else {
+    result.getFailedPhotos().forEach((meta, error) ->
+            System.err.println("章节详情获取失败: " + meta.getId() + " - " + error.getMessage()));
     result.getFailedTasks().forEach((image, error) ->
             System.err.println("失败: " + image.getTag() + " - " + error.getMessage()));
 }
@@ -60,6 +62,10 @@ byte[] bytes = client.fetchImageBytes(image);
 // 或直接保存到文件
 client.downloadImage(image, Path.of("output.jpg"));
 ```
+
+仅传入 URL 时，`downloadImage(url, path)` 保存原始图片。传入已有目录时，文件名取自 URL 路径，不含查询参数。
+
+下载时会检查 JPEG、PNG、GIF 和 WebP 文件头。已有的非空文件会跳过，零字节文件会重新下载。
 
 ## 并发控制
 

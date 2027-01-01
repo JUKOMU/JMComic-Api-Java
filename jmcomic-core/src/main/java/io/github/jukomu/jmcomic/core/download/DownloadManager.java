@@ -57,6 +57,11 @@ public class DownloadManager implements IDownloadManager, TaskObserver {
             taskRegistry.put(task.getTaskId(), task);
             activeTasks.put(task.getTaskId(), task);
             task.addObserver(this);
+            // 父任务可能在子任务入队后、管理器注册观察者前发起取消。
+            if (task.isState(TaskState.CANCELLED)) {
+                activeTasks.remove(task.getTaskId());
+                return;
+            }
             task.notifyStateChanged(TaskState.QUEUED);
             try {
                 executor.submit(task);

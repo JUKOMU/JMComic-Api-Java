@@ -19,8 +19,8 @@ client.download(album)
 | 方法 | 返回类型 | 说明 |
 |------|----------|------|
 | `downloadImage(JmImage)` | `void` | 下载图片到默认路径 |
-| `downloadImage(JmImage, Path)` | `void` | 下载图片到指定路径 |
-| `downloadImage(String, Path)` | `void` | 按 URL 下载图片 |
+| `downloadImage(JmImage, Path)` | `void` | 按章节信息重组图片并保存到指定路径 |
+| `downloadImage(String, Path)` | `void` | 按 URL 保存原始图片，不进行重组 |
 
 ### 章节下载
 

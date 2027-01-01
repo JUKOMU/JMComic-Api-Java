@@ -56,10 +56,11 @@ public interface JmClient {
     JmSearchPage search(SearchQuery query);
 
     /**
-     * 获取一张图片的二进制数据
+     * 获取图片数据，按章节元数据重组图片，GIF 保留原始数据。
      *
      * @param image 图片信息
      * @return 图片的二进制数据
+     * @throws ResponseException 响应为空或无法识别图片文件头
      */
     byte[] fetchImageBytes(JmImage image);
 

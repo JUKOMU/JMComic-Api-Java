@@ -74,7 +74,8 @@ public class DownloadRequest {
     }
 
     /**
-     * 注册下载进度回调。每完成一张图片或一个章节时回调一次。
+     * 注册下载进度回调。每张图片成功、跳过或失败时回调一次。
+     * 下载整本时，空章节及详情获取失败的章节也会回调。回调抛出的运行时异常不影响下载结果。
      */
     public DownloadRequest withProgress(Consumer<DownloadProgress> progressCallback) {
         this.progressCallback = progressCallback;

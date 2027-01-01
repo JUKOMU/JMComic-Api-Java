@@ -1,6 +1,7 @@
 package io.github.jukomu.jmcomic.api.download;
 
 import io.github.jukomu.jmcomic.api.model.JmImage;
+import io.github.jukomu.jmcomic.api.model.JmPhotoMeta;
 
 import java.nio.file.Path;
 import java.util.Collections;
@@ -16,10 +17,27 @@ import java.util.Map;
 public final class DownloadResult {
     private final List<Path> successfulFiles;
     private final Map<JmImage, Exception> failedTasks;
+    private final Map<JmPhotoMeta, Exception> failedPhotos;
+    private final boolean incomplete;
 
     public DownloadResult(List<Path> successfulFiles, Map<JmImage, Exception> failedTasks) {
+        this(successfulFiles, failedTasks, Map.of());
+    }
+
+    public DownloadResult(List<Path> successfulFiles, Map<JmImage, Exception> failedTasks,
+                          Map<JmPhotoMeta, Exception> failedPhotos) {
+        this(successfulFiles, failedTasks, failedPhotos, false);
+    }
+
+    /**
+     * @param incomplete 任务本身未成功结束，例如被取消或未能提交到线程池
+     */
+    public DownloadResult(List<Path> successfulFiles, Map<JmImage, Exception> failedTasks,
+                          Map<JmPhotoMeta, Exception> failedPhotos, boolean incomplete) {
         this.successfulFiles = Collections.unmodifiableList(successfulFiles);
         this.failedTasks = Collections.unmodifiableMap(failedTasks);
+        this.failedPhotos = Collections.unmodifiableMap(failedPhotos);
+        this.incomplete = incomplete;
     }
 
     /**
@@ -30,7 +48,7 @@ public final class DownloadResult {
     }
 
     /**
-     * 获取所有失败的下载任务
+     * 获取下载失败的图片，不包含未能获取详情的章节。
      * Map 的 Key 是尝试下载的 JmImage，Value 是导致失败的异常
      */
     public Map<JmImage, Exception> getFailedTasks() {
@@ -38,12 +56,17 @@ public final class DownloadResult {
     }
 
     /**
-     * 检查是否所有任务都已成功
-     *
-     * @return 如果没有失败的任务，则返回 true
+     * 获取未能取得详情的章节及其原始异常。
+     */
+    public Map<JmPhotoMeta, Exception> getFailedPhotos() {
+        return failedPhotos;
+    }
+
+    /**
+     * 下载未被取消且任务、章节详情获取和图片下载均未失败时返回 true。
      */
     public boolean isAllSuccess() {
-        return failedTasks.isEmpty();
+        return !incomplete && failedPhotos.isEmpty() && failedTasks.isEmpty();
     }
 
     @Override
@@ -51,6 +74,8 @@ public final class DownloadResult {
         return "DownloadResult{" +
                 "successfulFiles=" + successfulFiles +
                 ", failedTasks=" + failedTasks +
+                ", failedPhotos=" + failedPhotos +
+                ", incomplete=" + incomplete +
                 '}';
     }
 }

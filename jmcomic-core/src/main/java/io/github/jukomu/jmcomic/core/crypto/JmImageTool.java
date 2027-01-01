@@ -1,9 +1,12 @@
 package io.github.jukomu.jmcomic.core.crypto;
 
+import io.github.jukomu.jmcomic.api.exception.JmComicException;
+import io.github.jukomu.jmcomic.api.exception.ResponseException;
 import io.github.jukomu.jmcomic.api.model.JmImage;
 import io.github.jukomu.jmcomic.core.constant.JmConstants;
 import io.github.jukomu.jmcomic.core.image.spi.ImageProcessor;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ServiceLoader;
 
 /**
@@ -13,7 +16,10 @@ import java.util.ServiceLoader;
  * @Date: 2025/10/28
  */
 public final class JmImageTool {
-    private static ImageProcessor customProcessor = loadFirstImageProcessor();
+    // 仅在需要重组图片时加载平台实现，直接下载和 GIF 不依赖图形库。
+    private static final class ProcessorHolder {
+        private static final ImageProcessor INSTANCE = loadFirstImageProcessor();
+    }
 
     private JmImageTool() {
     }
@@ -32,16 +38,46 @@ public final class JmImageTool {
     }
 
     /**
-     * 对JMComic的图片数据进行解密（重组）
-     * 如果根据算法判断图片无需重组，将直接返回原始数据
+     * 按文件头识别 JPEG、PNG、GIF 和 WebP，避免将 HTTP 200 的错误页当作图片。
+     * CDN 可能为同一扩展名返回不同格式，校验时不依赖文件名或 Content-Type。
+     *
+     * @return 未经转换的响应数据
+     * @throws ResponseException 响应为空或没有可识别的图片文件头
+     */
+    public static byte[] requireImageData(byte[] data) {
+        if (data.length == 0) {
+            throw new ResponseException("Empty image response");
+        }
+        // ISO-8859-1 逐字节映射，只读取识别 WebP 所需的前 12 字节。
+        if (data.length > 12) {
+            String header = new String(data, 0, 12, StandardCharsets.ISO_8859_1);
+            if (header.startsWith("\u00ff\u00d8\u00ff")
+                    || header.startsWith("\u0089PNG\r\n\u001a\n")
+                    || header.startsWith("GIF87a") || header.startsWith("GIF89a")
+                    || (header.startsWith("RIFF") && header.startsWith("WEBP", 8))) {
+                return data;
+            }
+        }
+        throw new ResponseException("Unrecognized image header");
+    }
+
+    /**
+     * 校验图片数据并按章节元数据进行重组。GIF 保留原始动画数据。
      *
      * @param imageData 原始的、未解密的图片字节数组
      * @param image     包含解密所需元数据的 JmImage 对象
      * @return 解密（重组）后的图片字节数组
      */
     public static byte[] decryptImage(byte[] imageData, JmImage image) {
-        ImageProcessor processor = customProcessor;
-        return processor.decryptImage(imageData, image);
+        requireImageData(imageData);
+        if (image.isGif()) {
+            return imageData;
+        }
+        byte[] result = ProcessorHolder.INSTANCE.decryptImage(imageData, image);
+        if (result.length == 0) {
+            throw new JmComicException("Image processor returned empty data for " + image.getTag());
+        }
+        return result;
     }
 
     /**

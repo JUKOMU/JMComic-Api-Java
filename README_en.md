@@ -206,6 +206,8 @@ public class QuickStart {
             if (result.isAllSuccess()) {
                 System.out.println("Download complete! " + result.getSuccessfulFiles().size() + " images");
             } else {
+                result.getFailedPhotos().forEach((meta, err) ->
+                        System.err.println("Failed to fetch chapter " + meta.getId() + " - " + err.getMessage()));
                 result.getFailedTasks().forEach((img, err) ->
                         System.err.println("Failed: " + img.getTag() + " - " + err.getMessage()));
             }

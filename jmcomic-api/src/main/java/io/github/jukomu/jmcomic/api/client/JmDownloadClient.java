@@ -35,14 +35,16 @@ public interface JmDownloadClient extends AutoCloseable {
     void downloadImage(JmImage image) throws IOException;
 
     /**
-     * 下载图片
+     * 按 URL 保存原始图片，不进行章节图片重组。需要重组时使用 {@link #downloadImage(JmImage, Path)}。
      *
      * @param imageUrl 图片URL
+     * @param path     目标文件或已有目录。传入目录时使用 URL 路径末尾的文件名，不含查询参数
+     * @throws IllegalArgumentException 目标为目录且 URL 未提供文件名
      */
     void downloadImage(String imageUrl, Path path) throws IOException;
 
     /**
-     * 下载图片到指定路径
+     * 按章节元数据处理图片并保存到指定路径，GIF 保留原始数据。
      *
      * @param image 图片信息
      * @param path  路径
@@ -187,6 +189,7 @@ public interface JmDownloadClient extends AutoCloseable {
 
     /**
      * 创建章节下载请求，支持链式配置（路径、进度回调等）。
+     * 指定目录后直接下载到该目录，仅在生成默认目录时获取本子详情。
      * <pre>{@code
      * client.download(photo)
      *     .withProgress(p -> updateUI(p))

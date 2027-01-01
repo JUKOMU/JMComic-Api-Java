@@ -37,13 +37,14 @@ public class AlbumDownloadTask extends BaseDownloadTask implements TaskObserver 
         if (transitState(TaskState.QUEUED, TaskState.RUNNING)) {
             recordStartTimestamp();
             notifyStateChanged(TaskState.RUNNING);
+            // 创建任务时可能已有章节获取失败，此时调用方尚未注册观察者。
+            if (failedCount > 0) {
+                publishProgress();
+            }
             for (BaseDownloadTask childTask : this.childTasks) {
                 downloadManager.submit(childTask);
             }
-            TaskState terminalState = aggregateTerminalState();
-            if (terminalState != null) {
-                doAggregateTerminalState(terminalState);
-            }
+            finishIfReady();
         }
     }
 
@@ -67,15 +68,7 @@ public class AlbumDownloadTask extends BaseDownloadTask implements TaskObserver 
 
     @Override
     public void cancel() {
-        if (transitState(TaskState.RUNNING, TaskState.CANCELLING) ||
-                transitState(TaskState.PENDING, TaskState.CANCELLED) ||
-                transitState(TaskState.QUEUED, TaskState.CANCELLED) ||
-                transitState(TaskState.PAUSED, TaskState.CANCELLED)) {
-            notifyStateChanged(currentState());
-            for (BaseDownloadTask childTask : this.childTasks) {
-                childTask.cancel();
-            }
-        }
+        cancelChildren();
     }
 
     public JmAlbum getAlbum() {
@@ -84,64 +77,25 @@ public class AlbumDownloadTask extends BaseDownloadTask implements TaskObserver 
 
     @Override
     public void onStateChanged(BaseDownloadTask task, TaskState newState) {
-        if (newState.isTerminal() && !countedTerminalTasks.add(task.getTaskId())) {
-            // 已计数
+        if (!newState.isTerminal() || !countedTerminalTasks.add(task.getTaskId())) {
             return;
         }
-        if (newState.isTerminal()) {
-            DownloadResult result = task.getCurrentDownloadResult();
-            for (Path path : result.getSuccessfulFiles()) {
-                addSuccessfulFile(path);
-            }
-            for (Map.Entry<JmImage, Exception> entry : result.getFailedTasks().entrySet()) {
-                addFailedTask(entry.getKey(), entry.getValue());
-            }
-        }
-        switch (newState) {
-            case COMPLETED:
-                synchronized (counterLock) {
-                    this.completedCount++;
-                }
-                break;
-            case FAILED:
-                synchronized (counterLock) {
-                    this.failedCount++;
-                }
-                break;
-            case CANCELLED:
-                synchronized (counterLock) {
-                    this.cancelledCount++;
-                }
-                break;
-            case SKIPPED:
-                synchronized (counterLock) {
-                    this.skippedCount++;
-                }
-                break;
-            case COMPLETED_WITH_ERRORS:
-                synchronized (counterLock) {
-                    this.completedWithErrorsCount++;
-                }
-                break;
-            default:
-                break;
-        }
-
-        TaskState terminalState = aggregateTerminalState();
-        if (terminalState == null) {
-            // 子任务没有全部结束
+        recordChildResult(task, newState);
+        if (isState(TaskState.PENDING)) {
             return;
         }
 
-        if (doAggregateTerminalState(terminalState)) {
-            // 当前任务处于终态
-            DownloadResult result = getCurrentDownloadResult();
-            notifyFinish(result);
-        }
+        // 最后一次字节通知早于子任务终态，计数更新后再发送进度。
+        publishProgress();
+        finishIfReady();
     }
 
     @Override
     public void onProgressUpdate(BaseDownloadTask task, DownloadProgress progress) {
+        publishProgress();
+    }
+
+    private void publishProgress() {
         synchronized (progressLock) {
             long totalDownloadedBytes = 0;
             long totalBytes = 0;
