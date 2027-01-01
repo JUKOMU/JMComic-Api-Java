@@ -158,7 +158,8 @@ public final class ForumQuery {
         }
 
         /**
-         * 指定评论模式。未指定时，小说及其章节使用 NOVEL，博客使用 BLOG，其他查询使用 ALL。
+         * 指定移动端评论模式。默认情况下，小说及其章节使用 NOVEL，博客使用 BLOG，其他查询使用 ALL。
+         * 网页端按作品或章节查询，忽略此参数。
          */
         public Builder mode(ForumMode mode) {
             this.mode = mode;

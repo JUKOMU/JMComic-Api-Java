@@ -2,11 +2,13 @@
 
 ## 登录
 
+两端查询个人收藏、追踪列表和签到记录时，都使用当前客户端的登录会话。
+
 ```java
 JmUserInfo user = client.login("username", "password");
 ```
 
-网页端登录返回的 `user.getUid()` 可以为 `null`。读取资料、查询签到状态和今日签到均使用当前 Cookie 会话，忽略传入的用户 ID。传入其他 ID 不会切换账号。
+网页端登录返回的 `JmUserInfo` 仅填充用户名，`user.getUid()` 为 `null`。读取资料、查询签到状态、签到和获取签到年份时，移动端传入当前用户 ID，网页端忽略该参数。
 
 ## 登出
 
@@ -20,7 +22,7 @@ client.logout();
 JmUserProfile profile = client.getUserProfile(user.getUid());
 ```
 
-网页端仅读取当前用户的资料表单，保留未设置生日时的 `0000-00-00`，不提交表单。
+网页端未设置生日时，`birthday()` 保留页面上的 `0000-00-00`。
 
 ## 编辑用户资料（仅移动端）
 
@@ -73,10 +75,17 @@ JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyI
 
 原签到方法已更改签名。调用方需传入 `int` 类型的活动 ID，第三方 `JmClient` 实现还需返回 `JmDailyCheckInResult`，升级后均需重新编译。状态模型保留原十参数构造器，使用该构造器时三个补签字段均为 `null`。
 
-## 签到历史（仅移动端）
+## 签到历史
+
+两端均可获取签到年份。
 
 ```java
 List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
+```
+
+仅移动端支持按年份查询签到月份。
+
+```java
 if (!options.isEmpty()) {
     // 以服务端返回的第一个年份为例
     String year = options.get(0).title();

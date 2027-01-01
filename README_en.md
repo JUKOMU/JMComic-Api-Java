@@ -31,18 +31,18 @@ This project adopts a modular design, separating the **Public API** from the **C
 This module defines the public contracts of the library. It contains no third-party network library dependencies and can be integrated independently.
 
 * **Domain Models**: Provides a set of immutable data objects based on Java `Record`, covering comics (`JmAlbum`, `JmPhoto`, `JmImage`), novels (`JmNovelDetail`, `JmNovelChapter`), creators (`JmCreatorMeta`, `JmCreatorWorkInfo`), comments (`JmComment`, `JmCommentList`), notifications (`JmNotification`), check-in (`JmDailyCheckInStatus`), and more.
-* **Client Interface (`JmClient`)**: Abstracts and unifies all business operations, including entity fetching, search, user sessions, comment interactions, favorite management, check-in, notifications, browsing & discovery, and more.
+* **Client Interface (`JmClient`)**: Defines comic queries, search, user sessions, comments, favorites, check-ins and notifications.
 * **Subsystem Interfaces**:
   * `JmNovelClient` — Novel subsystem (listing, detail, chapter reading, comments, favorites)
   * `JmCreatorClient` — Creator subsystem (author listing, work browsing, work detail)
   * `JmDownloadClient` — Download subsystem (chain-style API, progress callbacks, path and thread pool injection)
 * **Strategy Interfaces**: Defines `IAlbumPathGenerator`, `IPhotoPathGenerator`, and `IDownloadPathGenerator` strategy interfaces, allowing callers to inject custom logic for external interaction behaviors like file storage.
-* **Configuration Model (`JmConfiguration`)**: Provides a `Builder` pattern for programmatic configuration, supporting proxies, timeouts, concurrency, domain probing, image timeout, and more.
 
 ### `jmcomic-core` Module: Core Implementation
 
 This module contains the specific implementation logic for all features, handling direct interactions with the JMComic server.
 
+* **Client Configuration (`JmConfiguration`)**: Use the `Builder` to configure proxies, timeouts, concurrency and domain probing.
 * **Client Implementations**:
   * **API Client**: Interacts by calling the JMComic mobile API (Recommended).
   * **HTML Client**: Interacts by requesting and parsing HTML pages from the JMComic website.
@@ -60,10 +60,12 @@ This module contains the specific implementation logic for all features, handlin
 
 ### Feature Categories
 
+This overview covers the full library. See the [interface reference](docs/sources/api/jmclient.md) for client-specific support.
+
 **Comics**
-* `Album details — complete information including chapter metadata, tags, authors`
+* `Album details — chapter metadata, tags and authors`
 * `Chapter reading — all images within a chapter with download URLs`
-* `Search — multi-dimensional filtering by keyword, category, sort order, time range`
+* `Search — filter by keyword, sort order and time range. The HTML client also supports category filters.`
 * `Category ranking — browse albums by category ranking`
 * `Category list — category tree and tag blocks`
 
@@ -76,7 +78,7 @@ This module contains the specific implementation logic for all features, handlin
 * `Custom thread pool — inject external thread pool for full concurrency control`
 
 **User**
-* `Login/logout — username/password login to obtain user information`
+* `Login/logout — sign in with a username and password or sign out of the current account`
 * `Profile — view/edit user profile, update nickname and other fields`
 
 **Comments**
@@ -85,7 +87,7 @@ This module contains the specific implementation logic for all features, handlin
 
 **Favorites**
 * `Favorites list — browse favorites filtered by folder/page`
-* `Folder management — toggle favorite status, create/delete/rename/move folders`
+* `Folder management — toggle favorites, create, delete or rename folders and move items between folders`
 * `Tag management — get/add/remove favorite tags`
 
 **Novels**
@@ -108,14 +110,14 @@ This module contains the specific implementation logic for all features, handlin
 **Notifications & Tracking**
 * `Notification list — system notifications`
 * `Read/unread — mark notification status`
-* `Serial tracking — browse tracking list, set/check tracking status`
+* `Serial tracking — browse the tracking list, check or toggle tracking status`
 
 **Discovery**
 * `Hot tags — hot search keywords`
 * `Latest updates — paginated latest albums`
 * `Random recommendations — recommendation list`
 * `Weekly picks — weekly picks categories and details`
-* `Promotions — banner content`
+* `Promotions — featured sections on the home page`
 
 **Other**
 * `Watch history — get/delete watch history`
@@ -353,6 +355,8 @@ List<BaseDownloadTask> active = manager.getActiveTasks();
 
 ### Comment System
 
+Sign in before posting or replying to comments.
+
 ```java
 // Get album comments
 JmCommentList comments = client.getComments(
@@ -360,7 +364,7 @@ JmCommentList comments = client.getComments(
 comments.getList().forEach(c ->
     System.out.println(c.getUsername() + ": " + c.getContent()));
 
-// Post a comment (login required)
+// Post a comment
 JmComment comment = client.postComment("1173049", "Great!");
 
 // Reply to a comment
@@ -388,9 +392,9 @@ client.toggleAlbumFavorite("1064000", "0");
 
 // Manage favorite folders
 client.manageFavoriteFolder(FavoriteFolderType.ADD, "0", "New Folder", null);
-client.manageFavoriteFolder(FavoriteFolderType.DEL, "folderId", null, null);
+client.manageFavoriteFolder(FavoriteFolderType.DELETE, "folderId", null, null);
 
-// Favorite tags
+// Favorite tags (API client only)
 List<JmTagFavorite> tags = client.getTagsFavorite();
 client.addFavoriteTags(List.of("tag1", "tag2"));
 client.removeFavoriteTags(List.of("tag1"));
@@ -398,7 +402,7 @@ client.removeFavoriteTags(List.of("tag1"));
 
 ### User & Daily Check-in
 
-The HTML client uses the current cookie session for profile reads, check-in status and daily check-in. It ignores the user ID, which may be `null` after HTML login. Profile updates, make-up check-ins and check-in history require the API client.
+After HTML login, only the username is populated in `JmUserInfo`, and `user.getUid()` returns `null`. In the example below, the API client uses the current user's ID and the HTML client ignores it.
 
 ```java
 // Login
@@ -410,15 +414,17 @@ JmUserProfile profile = client.getUserProfile(user.getUid());
 // Daily check-in
 JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
+
+// List available check-in years
+List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
 ```
 
-The following operations require the API client.
+Profile updates, make-up check-ins and listing check-in months by year require the API client.
 
 ```java
 client.editUserProfile(user.getUid(), Map.of("nickname", "new_nick"));
 
-// Check-in history
-List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
+// List check-in months for a selected year
 if (!options.isEmpty()) {
     List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(options.get(0).title());
     months.forEach(item -> System.out.println(item.year() + "-" + item.month()));
@@ -436,9 +442,6 @@ JmNovelPage novels = client.getNovelList(OrderBy.LATEST, TimeOption.ALL);
 // Get novel detail
 JmNovelDetail detail = client.getNovelDetail("novelId");
 
-// Get chapter content
-JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
-
 // Search novels
 JmNovelPage searchResult = client.searchNovels("keyword");
 
@@ -446,12 +449,17 @@ JmNovelPage searchResult = client.searchNovels("keyword");
 JmNovelFavoritePage novelFavorites = client.getNovelFavorites(
     new FavoriteQuery.Builder().folderId(0).page(1).build());
 
-// Novel comments
+// Read a chapter (API client only)
+JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
+
+// Post and reply to novel comments (API client only)
 client.postNovelComment("novelId", "Amazing!", null);
 client.replyToNovelComment("novelId", "Agreed", parentCommentId, null);
 ```
 
 ### Creator Subsystem
+
+Creator and work queries require the API client.
 
 ```java
 // Get authors list
@@ -475,7 +483,7 @@ JmCreatorWorkDetail workDetail = client.getCreatorWorkDetail("workId");
 // Latest updates
 JmSearchPage latest = client.getLatest(1);
 
-// HTML search uses the selected year and optional month in place of the time range.
+// Both clients support year and month filters. The HTML client ignores TimeOption when a year is set.
 JmSearchPage monthly = client.search(new SearchQuery.Builder().text("東方").year(2025).month(1).build());
 JmSearchPage serialization = client.getSerialization(1); // HTML returns all completed series on page 1.
 
@@ -483,20 +491,20 @@ JmSearchPage serialization = client.getSerialization(1); // HTML returns all com
 JmWeeklyPicksList picks = client.getWeeklyPicksList();
 JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail("", "manga", 1);
 
-// Read the tracking list after login.
+// Check serial tracking
 JmTrackingPage tracking = client.getAlbumTrackingList(1);
-```
-
-The following example uses the API client.
-
-```java
-List<JmAlbumMeta> random = client.getRandomRecommend();
-client.setAlbumSertracking("albumId");
 boolean isTracking = client.getAlbumSertracking("albumId");
 
 // Watch history
 List<JmAlbumMeta> history = client.getWatchHistory();
 client.deleteWatchHistory("albumId");
+```
+
+Random recommendations and toggling tracking require the API client.
+
+```java
+List<JmAlbumMeta> random = client.getRandomRecommend();
+client.setAlbumSertracking("albumId");
 ```
 
 ---
@@ -508,7 +516,7 @@ client.deleteWatchHistory("albumId");
 | **Stability** | ✅ High (Based on official API) | ⚠️ Medium (Prone to web page updates) |
 | **Performance** | ✅ High | ⚠️ Medium (Requires parsing large HTML) |
 | **Cloudflare** | 🟢 **Hardly affected** | 🔴 **May be blocked** (No built-in bypass) |
-| **Data Integrity** | 🟢 Most data is complete | ✅ Very complete (All page-visible info) |
+| **Data source** | Fields returned by the mobile API | Fields extracted from web pages and AJAX responses |
 | **Usage Scenarios** | Most regular data fetching and downloading | Specific info not in the API, or as fallback |
 
 ### Note on Cloudflare (`HTML Client`)

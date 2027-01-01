@@ -49,6 +49,8 @@ public final class HtmlParser {
             "toastr\\[['\"](success|error)['\"]\\]\\(\\s*\"(.*?)\"\\s*\\);?");
     private static final Pattern PATTERN_WEEK_ID = Pattern.compile("^/week/(\\d+)(?:[/?#]|$)");
     private static final Pattern PATTERN_TRACKING_TOTAL = Pattern.compile("[總总][數数]\\s*[:：]\\s*(\\d+)(?=\\s|/|$)");
+    private static final int BLOG_COMMENTS_PER_PAGE = 5;
+    private static final String NOVEL_AUTHOR_LINK = "a[href^='/search/novels?'][href~=[?&]main_tag=2(?:&|$)]";
 
     private static final Pattern PATTERN_DAILY_COIN = Pattern.compile(
             "(?:金[幣币]|Jcoin)\\s*[:：+]?\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
@@ -170,7 +172,8 @@ public final class HtmlParser {
      * 网页仅提供上架日期，按 UTC+8 当日零点换算为 Unix 秒。
      */
     private static String parsePublishTime(Document doc) {
-        String text = ParseHelper.selectFirstTextOrEmpty(doc, "span:containsOwn(上架日期), p:containsOwn(上架日期)");
+        String text = ParseHelper.selectFirstTextOrEmpty(doc,
+                "span:containsOwn(上架日期), p:containsOwn(上架日期), div.list-unstyled > li:containsOwn(上架日期)");
         Matcher match = PATTERN_PUBLISH_DATE.matcher(text);
         if (!match.find()) {
             return "";
@@ -184,13 +187,13 @@ public final class HtmlParser {
     }
 
     private static int parsePageCount(Document doc) {
-        // 优先移动端 .pagecount
+        // 窄屏布局将页数单独放在 .pagecount 中。
         Element pageCountSpan = doc.selectFirst("span.pagecount");
         if (pageCountSpan != null) {
             return ParseHelper.parseIntOrDefault(pageCountSpan.text(), 0);
         }
 
-        // 备用PC端，从文本中提取
+        // 桌面布局将页数与标签放在同一行。
         Element pcTextContainer = doc.selectFirst("div.col-lg-7 div.p-t-5.p-b-5:contains(页数：), div.col-lg-7 div.p-t-5.p-b-5:contains(頁數：)");
         if (pcTextContainer != null) {
             Matcher matcher = Pattern.compile("页数：(\\d+)").matcher(pcTextContainer.text());
@@ -217,7 +220,7 @@ public final class HtmlParser {
     }
 
     private static List<String> parseTagLikeList(Element root, String type, String fieldName) {
-        // 这个选择器对PC和移动端都有效
+        // 桌面和窄屏布局都用 data-type 区分标签组。
         return ParseHelper.selectAllText(root, String.format("span[data-type='%s'] a", type));
     }
 
@@ -305,8 +308,40 @@ public final class HtmlParser {
      * @return 一个 JmPhoto 对象。
      */
     public static JmPhoto parsePhoto(String html) {
-        Document doc = Jsoup.parse(html);
+        return parsePhoto(Jsoup.parse(html));
+    }
 
+    /**
+     * 阅读页与章节详情共用图片数据。页数仅统计当前章，系列目录由阅读页的章节菜单提供。
+     */
+    public static JmAlbum parseComicRead(String html) {
+        Document doc = parseBusinessPage(html);
+        JmPhoto photo = parsePhoto(doc);
+        if (photo.id().isBlank() || photo.images().isEmpty()) {
+            throw new ParseResponseException("漫画阅读页缺少章节 ID 或图片");
+        }
+
+        Map<String, JmPhotoMeta> chapters = new LinkedHashMap<>();
+        for (Element link : doc.select(".series_drop a[href^=/photo/]")) {
+            String id = extractIdFromUrl(link.attr("href"));
+            if (id.isEmpty()) {
+                throw new ParseResponseException("阅读页章节链接缺少有效的章节 ID");
+            }
+            chapters.putIfAbsent(id, new JmPhotoMeta(id, link.text(), chapters.size() + 1));
+        }
+        if (chapters.isEmpty()) {
+            chapters.put(photo.id(), new JmPhotoMeta(photo.id(), photo.title(), photo.sortOrder()));
+        }
+        return new JmAlbum(
+                photo.id(), photo.title(), "", photo.scrambleId(), parsePublishTime(doc),
+                photo.images().size(), "0", "0", 0, "", null, null,
+                List.of(), List.of(), List.of(), photo.tags(), List.of(), List.copyOf(chapters.values()),
+                photo.isSingleAlbum() ? "0" : photo.albumId(), "",
+                parseFavorite(doc, photo.albumId()), parseLiked(doc, photo.albumId()), false, photo.images(), "", ""
+        );
+    }
+
+    private static JmPhoto parsePhoto(Document doc) {
         // 从 <script> 标签中提取JS变量
         String photoId = extractVarFromScript(doc, "aid");
         String scrambleId = extractVarFromScript(doc, "scramble_id");
@@ -400,6 +435,18 @@ public final class HtmlParser {
             throw new ResponseException(error);
         }
         return doc;
+    }
+
+    /**
+     * 排行页同时列出多种内容的热门标签，只取指向漫画搜索的链接。
+     */
+    public static List<String> parseHotTags(String html) {
+        List<String> tags = ParseHelper.selectAllText(parseBusinessPage(html),
+                ".tag-hot-main a.tag-block[href^='/search/photos?']");
+        if (tags.isEmpty()) {
+            throw new ParseResponseException("排行页缺少漫画热门标签");
+        }
+        return tags;
     }
 
     /**
@@ -498,6 +545,169 @@ public final class HtmlParser {
         }
         return StringUtils.defaultIfBlank(image.attr("data-original"),
                 StringUtils.defaultIfBlank(image.attr("data-src"), image.attr("src")));
+    }
+
+    /**
+     * 小说列表和搜索结果不分页，总数按实际作品卡片统计，排除广告和推荐轮播。
+     */
+    public static JmNovelPage parseNovelPage(String html) {
+        Document doc = parseBusinessPage(html);
+        Elements cards = doc.select("div.list-col:has(.thumb-overlay-albums a[href^=/novel/]):not(.owl-carousel .list-col)");
+        List<JmNovelMeta> novels = new ArrayList<>(cards.size());
+        for (Element card : cards) {
+            novels.add(parseNovelCard(card));
+        }
+        if (novels.isEmpty() && doc.selectFirst(":matchesOwn(^(?:没发现小说|沒發現小說|查[無无]小[说說]|找不到和))") == null) {
+            throw new ParseResponseException("缺少小说列表或空结果提示");
+        }
+        return new JmNovelPage(novels.size(), novels);
+    }
+
+    /**
+     * 列表、收藏和相关推荐共用小说链接。最新章节标题可能含小数或副标题，不能据此推算章节索引。
+     */
+    private static JmNovelMeta parseNovelCard(Element card) {
+        Element link = card.selectFirst("a[href^=/novel/]");
+        String id = link == null ? "" : extractIdFromUrl(link.attr("href"));
+        if (id.isEmpty()) {
+            throw new ParseResponseException("小说卡片缺少有效的小说 ID");
+        }
+        Element image = link.selectFirst("img");
+        String name = ParseHelper.selectFirstTextOrEmpty(card, ".video-title, h3");
+        if (name.isEmpty() && image != null) {
+            name = StringUtils.defaultIfBlank(image.attr("title"), image.attr("alt")).trim();
+        }
+        if (name.isEmpty()) {
+            throw new ParseResponseException("小说卡片缺少标题");
+        }
+        return new JmNovelMeta(
+                id, name, ParseHelper.selectFirstTextOrEmpty(card, NOVEL_AUTHOR_LINK), extractCoverUrl(image),
+                parseNovelLiked(card, id), parseNovelFavorite(card, id), 0L, parseNovelLikes(card, id), "",
+                ParseHelper.selectFirstTextOrEmpty(card, "span.title-truncate:not(.video-title):not(:has(a))")
+        );
+    }
+
+    private static String parseNovelLikes(Element root, String id) {
+        return StringUtils.defaultIfBlank(ParseHelper.selectFirstTextOrNull(root, "#novel_likes_" + id), "0");
+    }
+
+    private static boolean parseNovelLiked(Element root, String id) {
+        Element icon = root.selectFirst("#btn_novel_likes_" + id + " i");
+        return icon != null && hasInlineStyle(icon, "color", "red");
+    }
+
+    /**
+     * 登录弹窗也有书签图标，只有绑定到当前小说的按钮能表示用户的收藏状态。
+     */
+    private static Boolean parseNovelFavorite(Element root, String id) {
+        Element icon = root.selectFirst("#favorite_novel_" + id + " i, #novel_favorite_" + id + " i");
+        if (icon == null) {
+            return null;
+        }
+        if (icon.hasClass("fas") || (icon.hasClass("fa") && icon.hasClass("fa-bookmark"))) {
+            return true;
+        }
+        return icon.hasClass("far") ? Boolean.FALSE : null;
+    }
+
+    /**
+     * 详情页同时包含章节目录、相关推荐和首屏评论。作者只取当前小说的作者链接。
+     */
+    public static JmNovelDetail parseNovelDetail(String html, String novelId, String responseUrl) {
+        Document doc = parseBusinessPage(html);
+        requireNovelPage(doc, novelId, "");
+        doc.setBaseUri(responseUrl);
+        String title = ParseHelper.selectFirstTextOrEmpty(doc, "h1.h4");
+        if (title.isEmpty()) {
+            title = ParseHelper.selectFirstAttrOrEmpty(doc, "meta[property='og:title']", "content").trim();
+        }
+        if (title.isEmpty()) {
+            throw new ParseResponseException("小说详情缺少标题");
+        }
+        String image = ParseHelper.selectFirstAttrOrEmpty(doc, "meta[property='og:image']", "content");
+        if (image.isBlank()) {
+            image = extractCoverUrl(doc.selectFirst("img[src*='/media/novels/']:not(#related_novels img)"));
+        }
+        // 分享摘要包含书名等额外信息，正文简介单独放在可展开区域。
+        String description = ParseHelper.selectFirstTextOrEmpty(doc, ".novel-intro-collapse .intro-collapse-content");
+        String author = ParseHelper.selectFirstTextOrEmpty(doc, NOVEL_AUTHOR_LINK + ":not(#related_novels a)");
+        String publishTime = parsePublishTime(doc);
+        String serialStatus = ParseHelper.selectFirstTextOrEmpty(doc,
+                        "div.list-unstyled > li:matchesOwn(^(?:連載狀態|连载状态)\\s*[:：])")
+                .replaceFirst("^[^:：]+[:：]", "").trim();
+        String isEnd = switch (serialStatus) {
+            case "連載中", "连载中" -> "0";
+            case "已完結", "已完结", "完結", "完结" -> "1";
+            default -> "";
+        };
+        // 详情页的统计数字位于图标所在的列表项中，轮播里的点赞数属于其他小说。
+        String views = ParseHelper.selectFirstTextOrEmpty(doc, "ul.list-unstyled > li:has(> i.fa-eye)");
+        String likes = ParseHelper.selectFirstTextOrEmpty(doc, "ul.list-unstyled > li:has(> i.fa-heart)");
+        return new JmNovelDetail(
+                novelId, "", title, image, publishTime.isEmpty() ? 0L : Long.parseLong(publishTime),
+                description, StringUtils.defaultIfBlank(views, "0"), StringUtils.defaultIfBlank(likes, "0"),
+                isEnd, serialStatus, author,
+                parseTagLikeList(doc, "tags", "tags"), parseNovelLiked(doc, novelId), parseNovelFavorite(doc, novelId),
+                parseNovelChapters(doc), parseRelatedNovels(doc), parseNovelComments(doc, novelId)
+        );
+    }
+
+    /**
+     * 付费章节的链接指向购买弹窗，章节 ID 和顺序均以目录属性为准。
+     */
+    private static List<JmNovelChapterMeta> parseNovelChapters(Document doc) {
+        Map<Integer, JmNovelChapterMeta> chapters = new TreeMap<>();
+        for (Element link : doc.select(".episode a[data-album], .episode a[data-index]")) {
+            String id = link.attr("data-album").trim();
+            String index = link.attr("data-index").trim();
+            if (!StringUtils.isNumeric(id)) {
+                throw new ParseResponseException("小说章节 ID 无效");
+            }
+            int order = ParseHelper.parseRequiredInt(index, "小说章节序号无效");
+            // 章节序号、最新标记和上架日期都不属于标题。只移除与当前目录序号一致的前缀。
+            Element label = link.selectFirst("li");
+            String text = label == null ? link.ownText() : label.ownText();
+            String title = StringUtils.removeStart(text, index + ". ").trim();
+            String date = ParseHelper.selectFirstTextOrEmpty(link, ".hidden-xs.pull-right");
+            boolean isNew = link.selectFirst("span:matchesOwn(^最新$)") != null;
+            boolean paid = "#coinbuynovel-modal".equals(link.attr("href"));
+            chapters.putIfAbsent(order, new JmNovelChapterMeta(
+                    id, title, index, "", "", date, "", paid ? "1" : "0", "",
+                    id, title, isNew, false
+            ));
+        }
+        return List.copyOf(chapters.values());
+    }
+
+    private static List<JmRelatedNovel> parseRelatedNovels(Document doc) {
+        List<JmRelatedNovel> related = new ArrayList<>();
+        // 轮播区域还有“更多”链接，只提取带有封面的作品。
+        for (Element cover : doc.select("#related_novels .owl-comic-block .thumb-overlay-albums:has(a[href^=/novel/] img)")) {
+            Element card = cover.parent().hasClass("owl-comic-block") ? cover : cover.parent();
+            JmNovelMeta novel = parseNovelCard(card);
+            related.add(new JmRelatedNovel(novel.id(), novel.name(), novel.author(), novel.image(),
+                    0L, "", novel.lastChapterIndex(), novel.lastChapterTitle(), novel.likes(), novel.isFavorite()));
+        }
+        return related;
+    }
+
+    /**
+     * 小说详情的评论列表仅包含主评论，整本小说的章节 ID 记为 0。
+     */
+    private static List<JmNovelComment> parseNovelComments(Document doc, String novelId) {
+        Element root = doc.getElementById("novel_comments_" + novelId);
+        if (root == null) {
+            return List.of();
+        }
+        List<JmNovelComment> comments = new ArrayList<>();
+        for (JmComment comment : parseTimelineComments(root, new CommentTarget("", "", novelId, "0"))) {
+            comments.add(new JmNovelComment(
+                    comment.commentId(), comment.nid(), comment.ncid(), comment.userId(), comment.content(),
+                    0L, String.valueOf(comment.likes()), "", comment.username(), comment.nickname(),
+                    comment.photo(), comment.gender(), comment.updateAt(), "", comment.contentHtml(), comment.spoiler() ? "1" : "0"
+            ));
+        }
+        return comments;
     }
 
     /**
@@ -708,7 +918,35 @@ public final class HtmlParser {
      */
     public static JmFavoritePage parseFavoritePage(String html, int currentPage) {
         Document doc = parseBusinessPage(html);
-        Element activeFolder = doc.selectFirst("div#folder_list li.active");
+        FavoriteFolder folder = parseFavoriteFolder(doc);
+        return new JmFavoritePage(folder.name(), folder.id(), currentPage, folder.totalItems(),
+                folder.totalPages(), parseFavoriteCard(doc), folder.folders());
+    }
+
+    /**
+     * 小说收藏与漫画收藏共用目录和总数，越界页不返回重复的末页内容。
+     */
+    public static JmNovelFavoritePage parseNovelFavoritePage(String html, int currentPage) {
+        Document doc = parseBusinessPage(html);
+        FavoriteFolder folder = parseFavoriteFolder(doc);
+        List<JmNovelMeta> content = new ArrayList<>();
+        if (currentPage <= folder.totalPages()) {
+            for (Element card : doc.select(".panel-body div[id^=favorites_novel_]")) {
+                content.add(parseNovelCard(card));
+            }
+            if (content.isEmpty()) {
+                throw new ParseResponseException("小说收藏页缺少收藏内容");
+            }
+        }
+        return new JmNovelFavoritePage(folder.name(), folder.id(), currentPage, folder.totalItems(),
+                folder.totalPages(), content, folder.folders());
+    }
+
+    private record FavoriteFolder(String name, int id, int totalItems, int totalPages, Map<String, String> folders) {
+    }
+
+    private static FavoriteFolder parseFavoriteFolder(Document doc) {
+        Element activeFolder = doc.selectFirst("#folder_list li.active");
         if (activeFolder == null) {
             throw new ParseResponseException("收藏夹页面缺少当前收藏夹");
         }
@@ -726,11 +964,8 @@ public final class HtmlParser {
                 ));
         folderList.put("0", "全部");
 
-        // 解析当前页的收藏内容
-        List<JmAlbumMeta> content = parseFavoriteCard(doc);
-
-        return new JmFavoritePage(activeFolder.text().trim(), parseFavoriteFolderId(activeFolder),
-                currentPage, totalItems, totalPages, content, folderList);
+        return new FavoriteFolder(activeFolder.text().trim(), parseFavoriteFolderId(activeFolder),
+                totalItems, totalPages, folderList);
     }
 
     /**
@@ -852,14 +1087,76 @@ public final class HtmlParser {
                 doc.setBaseUri(user.attr("href"));
             }
         }
-        List<JmComment> comments = parseTimelineComments(doc, albumId);
+        List<JmComment> comments = parseTimelineComments(doc, new CommentTarget(albumId, "", "", ""));
         return new JmCommentList(comments.size(), comments);
     }
 
-    private static List<JmComment> parseTimelineComments(Document doc, String albumId) {
-        Elements timelines = doc.select(".timeline-panel > .panel-body > .timeline[data-cid]");
+    /**
+     * 详情页中的评论属于指定的小说、章节或博客。重定向后仍需核对页面中的实体 ID。
+     */
+    public static JmCommentList parsePageComments(String html, ForumQuery query, String responseUrl) {
+        Document doc = parseBusinessPage(html);
+        doc.setBaseUri(responseUrl);
+        String id = query.getEntityId();
+        boolean blog = "bid".equals(query.getIdParam());
+        String chapterId = StringUtils.defaultString(query.getChapterId());
+        if (blog) {
+            if (!id.equals(ParseHelper.selectFirstAttrOrEmpty(doc, "#blog_id", "value"))) {
+                throw new ParseResponseException("博客评论页与请求的博客 ID 不符");
+            }
+        } else {
+            requireNovelPage(doc, id, chapterId);
+        }
+        Element root = doc.getElementById((blog ? "blog_comments_" : "novel_comments_") + id);
+        if (root == null) {
+            throw new ParseResponseException("详情页缺少对应的评论区");
+        }
+
+        String count = ParseHelper.selectFirstTextOrEmpty(doc, blog ? "#total_video_comments" : "#total_novel_comments");
+        if (count.isEmpty()) {
+            count = ParseHelper.selectFirstTextOrEmpty(doc, "#total_comments");
+        }
+        // 无评论的章节只显示提示框，没有总数标签。
+        if (count.isEmpty() && root.selectFirst(".well.well-sm") != null && root.selectFirst(".timeline[data-cid]") == null) {
+            return new JmCommentList(0, List.of());
+        }
+        int total = ParseHelper.parseRequiredInt(count, "详情页评论总数缺失或无效");
+        if (total < 0) {
+            throw new ParseResponseException("详情页评论总数不能为负数");
+        }
+        // 超出范围的请求会重复返回末页。分页只统计主评论，回复不占页数。
+        int pageSize = blog ? BLOG_COMMENTS_PER_PAGE : JmConstants.PAGE_SIZE_FORUM;
+        if ((query.getPage() - 1L) * pageSize >= total) {
+            return new JmCommentList(total, List.of());
+        }
+        CommentTarget target = blog ? new CommentTarget("", id, "", "") : new CommentTarget("", "", id, chapterId);
+        List<JmComment> comments = parseTimelineComments(root, target);
+        if (comments.isEmpty()) {
+            throw new ParseResponseException("详情页缺少当前页评论");
+        }
+        return new JmCommentList(total, comments);
+    }
+
+    /**
+     * 章节页也带有所属小说的 ID，两者都要与请求匹配。
+     */
+    private static void requireNovelPage(Document doc, String novelId, String chapterId) {
+        if (!novelId.equals(ParseHelper.selectFirstAttrOrEmpty(doc, "input#novel_id", "value"))
+                || !chapterId.equals(ParseHelper.selectFirstAttrOrEmpty(doc, "input#nc_id", "value"))) {
+            throw new ParseResponseException("小说或章节 ID 与请求不符");
+        }
+    }
+
+    /**
+     * 同一评论区内的主评论与回复共享所属作品和章节。
+     */
+    private record CommentTarget(String albumId, String blogId, String novelId, String chapterId) {
+    }
+
+    private static List<JmComment> parseTimelineComments(Element root, CommentTarget target) {
+        Elements timelines = root.select(".timeline-panel > .panel-body > .timeline[data-cid]");
         if (timelines.isEmpty()) {
-            timelines = doc.select("body > .timeline[data-cid], body > div > .timeline[data-cid], .timeline[data-cid]:not(.other-timelines .timeline)");
+            timelines = root.select(".timeline[data-cid]:not(.other-timelines .timeline)");
         }
         List<JmComment> comments = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -868,12 +1165,12 @@ public final class HtmlParser {
             if (commentId.isEmpty() || !seen.add(commentId)) {
                 continue;
             }
-            comments.add(parseTimelineComment(timeline, albumId, ""));
+            comments.add(parseTimelineComment(timeline, target, ""));
         }
         return comments;
     }
 
-    private static JmComment parseTimelineComment(Element timeline, String albumId, String parentCommentId) {
+    private static JmComment parseTimelineComment(Element timeline, CommentTarget target, String parentCommentId) {
         String commentId = timeline.attr("data-cid").trim()
                 .replace("{", "").replace("}", "");
         Element left = timeline.selectFirst("> .timeline-left");
@@ -906,7 +1203,7 @@ public final class HtmlParser {
 
         List<JmComment> replies = new ArrayList<>();
         for (Element reply : timeline.select(".other-timelines > .timeline[data-cid]")) {
-            replies.add(parseTimelineComment(reply, albumId, commentId));
+            replies.add(parseTimelineComment(reply, target, commentId));
         }
 
         boolean spoiler = right != null && right.selectFirst(".disclose") != null;
@@ -922,11 +1219,11 @@ public final class HtmlParser {
                 photo,
                 expinfo,
                 new JmCommentExpInfo(expinfo, "", levelNumber, null, "", null, "", List.of()),
-                albumId,
-                "",
-                "",
-                "", // ncid 仅用于小说章节，漫画评论不填写。
-                "JM" + albumId,
+                target.albumId(),
+                target.blogId(),
+                target.novelId(),
+                target.chapterId(),
+                target.albumId().isEmpty() ? "" : "JM" + target.albumId(),
                 0,
                 "",
                 "",
@@ -964,6 +1261,24 @@ public final class HtmlParser {
             return matcher.group(1).trim();
         }
         return null;
+    }
+
+    /**
+     * 签到历史按下拉框的年份值筛选，展示文字中的“年”不属于参数。
+     */
+    public static List<JmDailyCheckInOption> parseDailyCheckInOptions(String html) {
+        List<JmDailyCheckInOption> options = new ArrayList<>();
+        for (Element option : parseBusinessPage(html).select("select#change_year option")) {
+            String year = option.attr("value").trim();
+            if (!year.matches("[0-9]{4}")) {
+                throw new ParseResponseException("签到年份选项无效");
+            }
+            options.add(new JmDailyCheckInOption(year));
+        }
+        if (options.isEmpty()) {
+            throw new ParseResponseException("签到历史缺少年份选项");
+        }
+        return options;
     }
 
     /**

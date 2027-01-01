@@ -43,7 +43,7 @@ jmcomic-sample       jmcomic-android-support
 
 ## 控制传递依赖
 
-如果想排除某些传递依赖（例如不需要 HTML 客户端，排除 Jsoup）：
+如果项目已直接声明兼容版本的 Jsoup，可排除 `jmcomic-core` 传递引入的同一依赖。
 
 ```xml
 <dependency>
@@ -59,7 +59,7 @@ jmcomic-sample       jmcomic-android-support
 </dependency>
 ```
 
-> 排除 Jsoup 后，HTML 客户端将不可用，但 API 客户端正常。
+> 两端都依赖 Jsoup。网页端用它解析页面，移动端用它提取评论和小说正文中的文本。请确保运行时仍能加载 Jsoup。
 
 ## Android 集成
 

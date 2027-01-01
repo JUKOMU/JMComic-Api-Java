@@ -56,7 +56,7 @@ new SearchQuery.Builder()
         .page(1)                  // 页码（从 1 开始）
         .time(TimeOption.MONTH)   // 时间范围: ALL, TODAY, WEEK, MONTH
         .orderBy(OrderBy.LATEST)  // 排序: LATEST, MOST_VIEWED, MOST_IMAGES, MOST_LIKED
-        .category(Category.ALL)   // 分类（可选）
+        .category(Category.ALL)   // 搜索时仅网页端使用
         .mainTag(SearchMainTag.SITE_SEARCH)     // 搜索类型
         .build();
 ```
@@ -69,11 +69,13 @@ new SearchQuery.Builder()
 | 未指定年份 | 忽略单独的月份，沿用 `TimeOption` | 单独提交月份或使用旧时间范围时，服务端可能忽略筛选 |
 | 最旧优先 | 网页可能仍按最新排序 | `.orderBy(OrderBy.OLDEST)` |
 
-网页端保留主副分类路径和精确匹配的详情跳转。列表只包含搜索结果，排除页面上的推荐轮播。
+网页端搜索支持主分类和副分类，移动端搜索忽略这两个参数。网页端精确匹配并跳转到详情页时返回一条结果，列表页不计入推荐轮播。
 
 网页端优先读取分页汇总中的总数，其次读取标题中的数量。页面明确提示查无作品时返回空列表。有作品却无法读取总数时，客户端抛出 `ParseResponseException`，避免把本页条数当作总数。
 
 ## 分类排行
+
+两端均可通过 `category()` 指定主分类。主分类为 `Category.ALL` 时忽略 `subCategory()`。
 
 ```java
 SearchQuery query = new SearchQuery.Builder()
@@ -86,7 +88,7 @@ JmSearchPage result = client.getCategories(query);
 
 ## 分类列表
 
-获取完整的分类树和标签块：
+仅移动端支持获取分类树和标签块。
 
 ```java
 JmCategoryList categories = client.getCategoriesList();

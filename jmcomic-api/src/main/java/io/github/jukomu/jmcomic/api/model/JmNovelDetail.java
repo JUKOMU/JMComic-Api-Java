@@ -17,7 +17,7 @@ public record JmNovelDetail(
         String name,
         /* 封面图片URL */
         String images,
-        /* 添加时间的Unix时间戳（秒） */
+        /* 添加时间的 Unix 时间戳（秒），网页端取上架日期在 UTC+8 的零点 */
         long addtime,
         /* 小说描述 */
         String description,
@@ -27,7 +27,7 @@ public record JmNovelDetail(
         String likes,
         /* 是否完结（"0"=未完结, "1"=已完结） */
         String isEnd,
-        /* 连载状态 */
+        /* 连载状态，网页端保留页面显示的文字 */
         String serialStatus,
         /* 作者名称 */
         String author,

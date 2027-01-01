@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
  * @Description: JmClient 接口的 HTML 实现。
  * <p>
  * 模拟浏览器访问禁漫网页端（HTML）来获取数据，不需要 App 签名认证。
- * 功能相对较少，主要支持本子/章节获取、搜索、收藏、评论、登录等基础功能。
+ * 支持漫画阅读、小说浏览、搜索、收藏、评论、登录和签到等功能。
  * 不支持的操作会抛 UnsupportedOperationException，建议改用 JmApiClient。
  * @Project: jmcomic-api-java
  * @Date: 2025/10/28
@@ -115,8 +115,13 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     @Override
-    public JmAlbum getComicRead(String comicId) {
-        throw new UnsupportedOperationException("Getting comic read data via HTML client is not currently supported. Use JmApiClient instead.");
+    public JmAlbum getComicRead(String comicId) throws AlbumNotFoundException {
+        // 阅读页只包含当前章的图片，不能用它覆盖整本漫画的详情缓存。
+        try {
+            return HtmlParser.parseComicRead(getPhotoPage(comicId));
+        } catch (ResourceNotFoundException e) {
+            throw new AlbumNotFoundException(comicId, e);
+        }
     }
 
     @Override
@@ -125,20 +130,20 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         if (cachedJmPhoto != null) {
             return cachedJmPhoto;
         }
-        HttpUrl url = newHttpUrlBuilder()
-                .addPathSegment("photo")
-                .addPathSegment(photoId)
-                .build();
-        JmHtmlResponse jmHtmlResponse;
+        String html;
         try {
-            jmHtmlResponse = executeGetRequest(url);
+            html = getPhotoPage(photoId);
         } catch (ResourceNotFoundException e) {
             throw new PhotoNotFoundException(photoId, e);
         }
-        JmPhoto jmPhoto = HtmlParser.parsePhoto(jmHtmlResponse.requireHtml());
+        JmPhoto jmPhoto = HtmlParser.parsePhoto(html);
         cacheJmPhoto(jmPhoto);
         return jmPhoto;
+    }
 
+    private String getPhotoPage(String photoId) {
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("photo").addPathSegment(photoId).build();
+        return executeGetRequest(url).requireHtml();
     }
 
     @Override
@@ -147,7 +152,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .addPathSegment("search")
                 .addPathSegment("photos");
 
-        // 构建网页端特有的分类路径
+        // 网页搜索通过路径指定主分类和副分类。
         buildCategoryPath(urlBuilder, query.getCategory(), query.getSubCategory());
 
         urlBuilder.addQueryParameter("main_tag", String.valueOf(query.getMainTag().getValue()))
@@ -183,7 +188,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         HttpUrl.Builder urlBuilder = newHttpUrlBuilder()
                 .addPathSegment("albums");
 
-        // 构建网页端特有的分类路径
+        // 网页分类排行通过路径指定主分类和副分类。
         buildCategoryPath(urlBuilder, query.getCategory(), query.getSubCategory());
 
         urlBuilder.addQueryParameter("page", String.valueOf(query.getPage()))
@@ -201,24 +206,28 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         if (cachedJmFavoritePage != null) {
             return cachedJmFavoritePage;
         }
-        int folderId = query.getFolderId();
-        int page = query.getPage();
+        String html = getFavoritePage(username, "albums", query);
+        JmFavoritePage jmFavoritePage = HtmlParser.parseFavoritePage(html, query.getPage());
+        cacheJmFavoritePage(query, jmFavoritePage);
+        return jmFavoritePage;
+    }
+
+    /**
+     * 漫画与小说收藏共用文件夹、页码和排序参数。
+     */
+    private String getFavoritePage(String username, String type, FavoriteQuery query) {
         HttpUrl.Builder url = newHttpUrlBuilder()
                 .addPathSegment("user")
                 .addPathSegment(username)
                 .addPathSegment("favorite")
-                .addPathSegment("albums")
-                .addQueryParameter("page", String.valueOf(page))
+                .addPathSegment(type)
+                .addQueryParameter("page", String.valueOf(query.getPage()))
                 .addQueryParameter("o", query.getOrderBy().getValue());
         // 网页端显式传 folder=0 只查询未分组的收藏，查询全部时省略该参数。
-        if (folderId != 0) {
-            url.addQueryParameter("folder", String.valueOf(folderId));
+        if (query.getFolderId() != 0) {
+            url.addQueryParameter("folder", String.valueOf(query.getFolderId()));
         }
-
-        JmHtmlResponse jmHtmlResponse = executeGetRequest(url.build());
-        JmFavoritePage jmFavoritePage = HtmlParser.parseFavoritePage(jmHtmlResponse.requireAccountContent(), page);
-        cacheJmFavoritePage(query, jmFavoritePage);
-        return jmFavoritePage;
+        return executeGetRequest(url.build()).requireAccountContent();
     }
 
     // == 会话管理层实现 ==
@@ -229,11 +238,6 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 .addPathSegment("login")
                 .build();
 
-        /*
-         * 禁漫网页端登录需要提交 HTML 表单格式的 POST 请求，
-         * 包含 username、password 以及记住登录状态的复选框参数。
-         * 登录成功后会设置会话 Cookie，后续请求自动携带。
-         */
         RequestBody formBody = new FormBody.Builder()
                 .add("username", username)
                 .add("password", password)
@@ -333,20 +337,33 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     /**
-     * 网页端只支持本子评论。分页响应不含总数，从本子详情读取评论总数。
+     * 小说、小说章节和博客的评论随详情页返回。本子评论单独分页，总数取自本子详情。
      *
      * @param query 论坛查询参数（见 {@link ForumQuery} 静态工厂方法）
      * @return 评论列表的一页结果
      */
     @Override
     public JmCommentList getComments(ForumQuery query) {
-        if (!"aid".equals(query.getIdParam())) {
-            throw new UnsupportedOperationException("HTML client currently supports album comments only. Use JmApiClient for novel, blog, or user forum queries.");
+        boolean chapter = StringUtils.isNotEmpty(query.getChapterId());
+        if (chapter && !"nid".equals(query.getIdParam())) {
+            throw new UnsupportedOperationException("网页端仅支持按小说章节查询评论");
         }
-        if (query.getChapterId() != null && !query.getChapterId().isEmpty()) {
-            throw new UnsupportedOperationException("HTML client does not support chapter-scoped forum queries. Use JmApiClient instead.");
+        if ("aid".equals(query.getIdParam())) {
+            return getAlbumComments(query);
         }
+        String path = switch (query.getIdParam()) {
+            case "nid" -> chapter ? "novelchapters" : "novel";
+            case "bid" -> "blog";
+            default -> throw new UnsupportedOperationException("网页端不支持按用户查询评论，请使用 JmApiClient");
+        };
+        HttpUrl url = newHttpUrlBuilder().addPathSegment(path)
+                .addPathSegment(chapter ? query.getChapterId() : query.getEntityId())
+                .addQueryParameter("page", String.valueOf(query.getPage())).build();
+        JmHtmlResponse response = executeGetRequest(url);
+        return HtmlParser.parsePageComments(response.requireHtml(), query, response.getUrl());
+    }
 
+    private JmCommentList getAlbumComments(ForumQuery query) {
         String albumId = query.getEntityId();
         HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment("ajax")
@@ -394,7 +411,8 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public List<String> getHotTags() {
-        throw new UnsupportedOperationException("Getting hot tags via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("albums").build();
+        return HtmlParser.parseHotTags(executeGetRequest(url).requireHtml());
     }
 
     @Override
@@ -410,16 +428,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     /**
-     * 获取本子下载信息
-     * <p>api端点 "/album_download/{albumId}"
-     * <p>流程如下:
-     * <p>GET "/album_download/{albumId}" -> 获取页面html
-     * <p>POST "/album_download/{albumId}" {album_id: xxx,verification: xxx} -> 重定向到下载地址url -> GET 下载地址url
-     * <p>验证码获取: GET /captcha/{Math.random()}
-     * <p>网页端需要手动输入验证码，无法直接获取
-     *
-     * @param albumId 本子ID
-     * @return 下载信息
+     * 网页下载入口需要手动输入验证码，HTML 客户端不支持获取下载信息。
      */
     @Override
     public JmAlbumDownloadInfo getAlbumDownloadInfo(String albumId) {
@@ -427,7 +436,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
     }
 
     /**
-     * 网页端只能移动已收藏的作品，删除文件夹前需要清空其中的作品。
+     * 移动操作将已收藏的作品移入目标文件夹。删除文件夹前需先清空其中的作品。
      *
      * @param type       操作类型 (add/edit/move/del)
      * @param folderId   文件夹ID
@@ -470,7 +479,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         return result;
     }
 
-    // == HTML 客户端暂不实现（使用 JmApiClient） ==
+    // == 用户资料与浏览历史 ==
 
     @Override
     @Deprecated
@@ -504,12 +513,6 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         throw new UnsupportedOperationException("Edit user profile via HTML client is not currently supported. Use JmApiClient instead.");
     }
 
-    /**
-     * 获取观看历史
-     * <p>HTML 客户端 page 参数无效
-     *
-     * @return 观看历史列表
-     */
     @Override
     public List<JmAlbumMeta> getWatchHistory() {
         String userName = getLoggedInUserName();
@@ -640,16 +643,25 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         throw new UnsupportedOperationException("Get categories list via HTML client is not currently supported. Use JmApiClient instead.");
     }
 
-    // == 小说 + 创作者（暂不实现，用 JmApiClient） ==
+    // == 小说与创作者 ==
 
     @Override
     public JmNovelPage getNovelList(OrderBy order, TimeOption timeOption) {
-        throw new UnsupportedOperationException("Get novel list via HTML client is not currently supported. Use JmApiClient instead.");
+        if (order == OrderBy.OLDEST) {
+            throw new IllegalArgumentException("小说列表不支持按最旧优先排序");
+        }
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("novels")
+                .addQueryParameter("o", Objects.requireNonNullElse(order, OrderBy.LATEST).getValue())
+                .addQueryParameter("t", Objects.requireNonNullElse(timeOption, TimeOption.ALL).getValue())
+                .build();
+        return HtmlParser.parseNovelPage(executeGetRequest(url).requireHtml());
     }
 
     @Override
     public JmNovelDetail getNovelDetail(String novelId) {
-        throw new UnsupportedOperationException("Get novel detail via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("novel").addPathSegment(novelId).build();
+        JmHtmlResponse response = executeGetRequest(url);
+        return HtmlParser.parseNovelDetail(response.requireHtml(), novelId, response.getUrl());
     }
 
     @Override
@@ -659,7 +671,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmNovelPage searchNovels(String searchQuery) {
-        throw new UnsupportedOperationException("Search novels via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl url = newHttpUrlBuilder().addPathSegments("search/novels")
+                .addQueryParameter("search_query", searchQuery).build();
+        return HtmlParser.parseNovelPage(executeGetRequest(url).requireHtml());
     }
 
     @Override
@@ -693,7 +707,8 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmNovelFavoritePage getNovelFavorites(FavoriteQuery query) {
-        throw new UnsupportedOperationException("Get novel favorites via HTML client is not currently supported. Use JmApiClient instead.");
+        String html = getFavoritePage(getLoggedInUserName(), "novels", query);
+        return HtmlParser.parseNovelFavoritePage(html, query.getPage());
     }
 
     @Override
@@ -732,7 +747,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
         throw new UnsupportedOperationException("Get creator work detail via HTML client is not currently supported. Use JmApiClient instead.");
     }
 
-    // == 通知/任务/签到/每周必看/设置（暂不实现，用 JmApiClient） ==
+    // == 通知/任务/签到/每周必看/设置 ==
 
     @Override
     public JmNotificationPage getNotifications() {
@@ -751,7 +766,32 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public boolean getAlbumSertracking(String id) {
-        throw new UnsupportedOperationException("Get sertracking via HTML client is not currently supported. Use JmApiClient instead.");
+        // 网页未提供单本查询接口。按追更列表查找，避免访问详情页改动观看历史。
+        JmTrackingPage tracking = getAlbumTrackingList(1);
+        // 越界空页可能只显示容量上限，只有首页的总数可以作为遍历结束条件。
+        int total;
+        try {
+            total = Integer.parseInt(tracking.totalCnt());
+        } catch (NumberFormatException e) {
+            throw new ParseResponseException("追更总数无效", e);
+        }
+        Set<String> seen = new HashSet<>();
+        for (int page = 1; ; page++) {
+            int previous = seen.size();
+            for (JmTrackingItem item : tracking.item()) {
+                if (item.id().equals(id)) {
+                    return true;
+                }
+                seen.add(item.id());
+            }
+            if (seen.size() >= total) {
+                return false;
+            }
+            if (seen.size() == previous) {
+                throw new ParseResponseException("追更列表分页未返回新作品，无法确认追更状态");
+            }
+            tracking = getAlbumTrackingList(page + 1);
+        }
     }
 
     @Override
@@ -926,7 +966,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public List<JmDailyCheckInOption> getDailyCheckInOptions(String userId) {
-        throw new UnsupportedOperationException("Get daily checkin options via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("user")
+                .addPathSegment(getLoggedInUserName()).addPathSegment("daily").build();
+        return HtmlParser.parseDailyCheckInOptions(executeGetRequest(url).requireAccountContent());
     }
 
     @Override

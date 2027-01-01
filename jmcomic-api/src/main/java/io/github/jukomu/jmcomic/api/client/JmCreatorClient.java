@@ -4,7 +4,7 @@ import io.github.jukomu.jmcomic.api.model.*;
 
 /**
  * @author JUKOMU
- * @Description: jmcomic-api-java 的创作者子系统客户端公开接口，
+ * @Description: 创作者与作品查询接口，仅移动端支持。
  * @Project: JMComic-Api-Java
  * @Date: 2026/4/30
  */

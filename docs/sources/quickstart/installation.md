@@ -51,7 +51,7 @@
 |------|------|
 | OkHttp 4.12+ | HTTP 网络请求 |
 | Gson 2.13+ | JSON 解析 |
-| Jsoup 1.17+ | HTML 解析（HTML 客户端） |
+| Jsoup 1.17+ | 网页解析、移动端评论和小说正文的文本提取 |
 | webp-imageio 0.1+ | WebP 图片支持 |
 | Apache Commons Lang3 | 工具类 |
 | SLF4J | 日志门面（需自行提供实现） |

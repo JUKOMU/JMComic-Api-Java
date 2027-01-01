@@ -15,7 +15,7 @@ import java.util.concurrent.CompletionException;
 /**
  * 演示如何获取 JMComic 各种核心数据实体的示例代码。
  *
- * <p>涵盖漫画、评论、收藏、发现、追踪等场景。
+ * <p>示例使用移动端客户端，未包含登录步骤。查询个人收藏和追踪列表前需在同一客户端登录。
  */
 public class FetchDataSample {
 

@@ -60,7 +60,7 @@ latest.content().stream().limit(5).forEach(m ->
         System.out.printf("[%s] %s%n", m.id(), m.title()));
 ```
 
-## 随机推荐
+## 随机推荐（仅移动端）
 
 ```java
 List<JmAlbumMeta> random = client.getRandomRecommend();

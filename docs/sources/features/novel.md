@@ -2,7 +2,7 @@
 
 ## 获取小说列表 {#get-novel-list}
 
-移动端客户端按排序方式和时间范围获取小说列表，无需传入页码。
+两端均可按排序方式和时间范围获取小说列表，无需传入页码。
 
 ```java
 // 查看本周浏览量最高的小说
@@ -20,7 +20,7 @@ System.out.println("标题: " + detail.name());
 System.out.println("作者: " + detail.author());
 ```
 
-## 获取章节内容
+## 获取章节内容（仅移动端）
 
 ```java
 JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
@@ -36,9 +36,12 @@ JmNovelPage result = client.searchNovels("关键词");
 ## 小说评论
 
 ```java
-// 发表评论
+// 获取小说评论
+JmCommentList comments = client.getComments(ForumQuery.novel("novelId").page(1).build());
+
+// 发表评论（仅移动端）
 client.postNovelComment("novelId", "精彩!", null);
 
-// 回复评论
+// 回复评论（仅移动端）
 client.replyToNovelComment("novelId", "同感", parentCommentId, null);
 ```
