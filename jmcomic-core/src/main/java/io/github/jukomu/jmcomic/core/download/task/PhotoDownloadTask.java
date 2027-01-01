@@ -76,51 +76,48 @@ public class PhotoDownloadTask extends BaseDownloadTask implements TaskObserver 
         if (!newState.isTerminal() || !countedTerminalTasks.add(task.getTaskId())) {
             return;
         }
-        recordChildResult(task, newState);
-
-        // 最后一次字节通知早于子任务终态，计数更新后再发送进度。
-        publishProgress();
-        finishIfReady();
+        // 子任务的最后一次字节通知早于终态，更新计数后再生成进度快照。
+        publishProgress(() -> {
+            recordChildResult(task, newState);
+            return createProgressSnapshot();
+        });
     }
 
     @Override
     public void onProgressUpdate(BaseDownloadTask task, DownloadProgress progress) {
-        publishProgress();
+        publishProgress(this::createProgressSnapshot);
     }
 
-    private void publishProgress() {
-        synchronized (progressLock) {
-            long totalDownloadedBytes = 0;
-            long totalBytes = 0;
-            for (BaseDownloadTask childTask : childTasks) {
-                long bytes = childTask.getDownloadedBytes();
-                long childTotalBytes = childTask.getTotalBytes();
-                // 统计总字节数
-                if (childTotalBytes == -1) {
-                    childTotalBytes = bytes;
-                }
-                totalDownloadedBytes += bytes;
-                totalBytes += childTotalBytes;
+    private DownloadProgress createProgressSnapshot() {
+        long totalDownloadedBytes = 0;
+        long totalBytes = 0;
+        for (BaseDownloadTask childTask : childTasks) {
+            long bytes = childTask.getDownloadedBytes();
+            long childTotalBytes = childTask.getTotalBytes();
+            // 统计总字节数
+            if (childTotalBytes == -1) {
+                childTotalBytes = bytes;
             }
-            this.downloadedBytes = totalDownloadedBytes;
-            this.totalBytes = totalBytes;
-            DownloadProgress partialProgress = new DownloadProgress(
-                    this.photo.getAlbumId(),
-                    null,
-                    this.photo.getId(),
-                    this.photo.getTitle(),
-                    this.completedCount + this.skippedCount,
-                    this.failedCount + this.cancelledCount,
-                    this.childTasks.size(),
-                    0,
-                    0,
-                    0,
-                    false,
-                    totalDownloadedBytes,
-                    String.valueOf(System.currentTimeMillis())
-            );
-            notifyProgressUpdate(partialProgress);
+            totalDownloadedBytes += bytes;
+            totalBytes += childTotalBytes;
         }
+        this.downloadedBytes = totalDownloadedBytes;
+        this.totalBytes = totalBytes;
+        return new DownloadProgress(
+                this.photo.getAlbumId(),
+                null,
+                this.photo.getId(),
+                this.photo.getTitle(),
+                this.completedCount + this.skippedCount,
+                this.failedCount + this.cancelledCount,
+                this.childTasks.size(),
+                0,
+                0,
+                0,
+                false,
+                totalDownloadedBytes,
+                String.valueOf(System.currentTimeMillis())
+        );
     }
 
     @Override

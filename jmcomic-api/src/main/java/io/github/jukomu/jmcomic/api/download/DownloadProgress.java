@@ -2,7 +2,7 @@ package io.github.jukomu.jmcomic.api.download;
 
 /**
  * 下载进度的值对象，通过 {@link DownloadRequest#withProgress(java.util.function.Consumer)} 注册回调后，
- * 在图片处理结束、章节详情获取失败或取得空章节时回调。
+ * 每张图片处理结束时回调一次。仅在下载整本时，章节详情获取失败或取得空章节也会触发回调。
  *
  * @param albumId         本子ID
  * @param albumTitle      本子标题

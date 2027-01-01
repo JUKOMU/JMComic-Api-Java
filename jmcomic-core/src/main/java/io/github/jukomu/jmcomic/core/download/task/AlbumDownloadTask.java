@@ -39,7 +39,7 @@ public class AlbumDownloadTask extends BaseDownloadTask implements TaskObserver 
             notifyStateChanged(TaskState.RUNNING);
             // 创建任务时可能已有章节获取失败，此时调用方尚未注册观察者。
             if (failedCount > 0) {
-                publishProgress();
+                publishProgress(this::createProgressSnapshot);
             }
             for (BaseDownloadTask childTask : this.childTasks) {
                 downloadManager.submit(childTask);
@@ -80,67 +80,67 @@ public class AlbumDownloadTask extends BaseDownloadTask implements TaskObserver 
         if (!newState.isTerminal() || !countedTerminalTasks.add(task.getTaskId())) {
             return;
         }
-        recordChildResult(task, newState);
         if (isState(TaskState.PENDING)) {
+            // 创建任务时已知的失败章节在启动时统一上报。
+            recordChildResult(task, newState);
             return;
         }
 
-        // 最后一次字节通知早于子任务终态，计数更新后再发送进度。
-        publishProgress();
-        finishIfReady();
+        // 子任务的最后一次字节通知早于终态，更新计数后再生成进度快照。
+        publishProgress(() -> {
+            recordChildResult(task, newState);
+            return createProgressSnapshot();
+        });
     }
 
     @Override
     public void onProgressUpdate(BaseDownloadTask task, DownloadProgress progress) {
-        publishProgress();
+        publishProgress(this::createProgressSnapshot);
     }
 
-    private void publishProgress() {
-        synchronized (progressLock) {
-            long totalDownloadedBytes = 0;
-            long totalBytes = 0;
-            int totalImageCompleted = 0;
-            int totalImageFailed = 0;
-            int totalImage = 0;
-            for (BaseDownloadTask childTask : childTasks) {
-                long bytes = childTask.getDownloadedBytes();
-                long childTotalBytes = childTask.getTotalBytes();
-                // 统计总字节数
-                if (childTotalBytes == -1) {
-                    childTotalBytes = bytes;
-                }
-                totalDownloadedBytes += bytes;
-                totalBytes += childTotalBytes;
-
-                // 统计图片
-                int imageCompleted = childTask.getCompletedCount();
-                int imageSkipped = childTask.getSkippedCount();
-                int imageFailed = childTask.getFailedCount();
-                int imageCancelled = childTask.getCancelledCount();
-                int imageCompletedWithErrors = childTask.getCompletedWithErrorsCount();
-                totalImageCompleted += imageCompleted + imageSkipped + imageCompletedWithErrors;
-                totalImageFailed += imageFailed + imageCancelled;
-                totalImage += childTask.getChildTasks().size();
+    private DownloadProgress createProgressSnapshot() {
+        long totalDownloadedBytes = 0;
+        long totalBytes = 0;
+        int totalImageCompleted = 0;
+        int totalImageFailed = 0;
+        int totalImage = 0;
+        for (BaseDownloadTask childTask : childTasks) {
+            long bytes = childTask.getDownloadedBytes();
+            long childTotalBytes = childTask.getTotalBytes();
+            // 统计总字节数
+            if (childTotalBytes == -1) {
+                childTotalBytes = bytes;
             }
-            this.downloadedBytes = totalDownloadedBytes;
-            this.totalBytes = totalBytes;
-            DownloadProgress partialProgress = new DownloadProgress(
-                    this.album.getId(),
-                    this.album.getTitle(),
-                    null,
-                    null,
-                    totalImageCompleted,
-                    totalImageFailed,
-                    totalImage,
-                    this.completedCount + this.completedWithErrorsCount + this.skippedCount,
-                    this.failedCount + this.cancelledCount,
-                    this.childTasks.size(),
-                    true,
-                    totalDownloadedBytes,
-                    String.valueOf(System.currentTimeMillis())
-            );
-            notifyProgressUpdate(partialProgress);
+            totalDownloadedBytes += bytes;
+            totalBytes += childTotalBytes;
+
+            // 统计图片
+            int imageCompleted = childTask.getCompletedCount();
+            int imageSkipped = childTask.getSkippedCount();
+            int imageFailed = childTask.getFailedCount();
+            int imageCancelled = childTask.getCancelledCount();
+            int imageCompletedWithErrors = childTask.getCompletedWithErrorsCount();
+            totalImageCompleted += imageCompleted + imageSkipped + imageCompletedWithErrors;
+            totalImageFailed += imageFailed + imageCancelled;
+            totalImage += childTask.getChildTasks().size();
         }
+        this.downloadedBytes = totalDownloadedBytes;
+        this.totalBytes = totalBytes;
+        return new DownloadProgress(
+                this.album.getId(),
+                this.album.getTitle(),
+                null,
+                null,
+                totalImageCompleted,
+                totalImageFailed,
+                totalImage,
+                this.completedCount + this.completedWithErrorsCount + this.skippedCount,
+                this.failedCount + this.cancelledCount,
+                this.childTasks.size(),
+                true,
+                totalDownloadedBytes,
+                String.valueOf(System.currentTimeMillis())
+        );
     }
 
     @Override

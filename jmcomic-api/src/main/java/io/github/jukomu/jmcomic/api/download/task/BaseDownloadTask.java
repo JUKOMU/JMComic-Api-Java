@@ -10,6 +10,7 @@ import io.github.jukomu.jmcomic.api.model.JmPhotoMeta;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -66,6 +67,8 @@ public abstract class BaseDownloadTask implements Runnable {
     protected final Object counterLock = new Object();
     // 进度锁
     protected final Object progressLock = new Object();
+    // 仅汇总子任务的父任务需要进度队列，正在通知的快照保留在队首。
+    private Deque<DownloadProgress> pendingProgress;
     // 结果锁
     protected final Object resultLock = new Object();
 
@@ -397,10 +400,42 @@ public abstract class BaseDownloadTask implements Runnable {
     }
 
     /**
-     * 预先失败的章节和空任务可能没有后续状态通知，由启动或取消操作一并检查。
+     * 在进度锁内更新子任务计数并生成快照，锁外按顺序通知观察者。
+     * 并发上报或回调中取消产生的新进度由当前通知线程继续发送，避免父子任务互相等待。
+     */
+    protected void publishProgress(Supplier<DownloadProgress> snapshot) {
+        DownloadProgress next;
+        synchronized (progressLock) {
+            next = snapshot.get();
+            if (pendingProgress == null) {
+                pendingProgress = new ArrayDeque<>();
+            }
+            pendingProgress.addLast(next);
+            if (pendingProgress.size() > 1) {
+                return;
+            }
+        }
+        while (next != null) {
+            notifyProgressUpdate(next);
+            synchronized (progressLock) {
+                pendingProgress.removeFirst();
+                next = pendingProgress.peekFirst();
+            }
+        }
+        finishIfReady();
+    }
+
+    /**
+     * 启动、取消和最后一次进度回调都可能触发汇总。进度尚未发完时，由通知线程负责收尾。
      */
     protected void finishIfReady() {
-        TaskState terminal = aggregateTerminalState();
+        TaskState terminal;
+        synchronized (progressLock) {
+            if (pendingProgress != null && !pendingProgress.isEmpty()) {
+                return;
+            }
+            terminal = aggregateTerminalState();
+        }
         if (terminal != null && doAggregateTerminalState(terminal)) {
             notifyFinish(getCurrentDownloadResult());
         }

@@ -9,14 +9,14 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /**
  * 管理和选择域名。跟踪每个域名的失败次数，优先选择状态最佳的域名。
- * 支持探活预处理：在初始化时探测所有域名可达性，排除死域名后
- * 再开放请求，避免重试次数被永久不可达的域名消耗。
+ * 初始化时探测所有域名的可达性。优先使用可达线路，其他线路保留为重试候选。
  *
  * @author JUKOMU
  * @Project: jmcomic-api-java
@@ -111,10 +111,22 @@ public final class JmDomainManager {
      * @return 状态最佳的域名。如果没有可用域名则返回 null。
      */
     public String getBestDomain() {
+        return getBestDomain(Set.of());
+    }
+
+    /**
+     * 从本轮尚未尝试的候选中选择失败次数最少的域名。
+     * 其他候选均已尝试时，曾经探活失败的域名也有机会通过实际请求恢复。
+     *
+     * @param attemptedDomains 本轮已选用的候选域名，使用选择时返回的原始名称
+     * @return 最佳候选域名，本轮候选已用尽时返回 null
+     */
+    public String getBestDomain(Set<String> attemptedDomains) {
         if (!Boolean.TRUE.equals(initializationContext.get())) {
             blockUntilInitialized();
         }
         return domains.stream()
+                .filter(domain -> !attemptedDomains.contains(domain))
                 .min(Comparator.comparingInt(domain -> failureCounts.get(domain).get()))
                 .orElse(null);
     }

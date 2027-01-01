@@ -55,6 +55,8 @@ JmConfiguration config = new JmConfiguration.Builder()
 API 客户端优先在探活成功的线路上请求 `GET /setting`，每条线路至多尝试一次，使用 `timeout`。
 手动选线时只在指定线路上请求设置。
 
+自动选线时，重试优先使用本轮尚未尝试的可达域名，再尝试此前探活失败的域名。关闭后台复探后仍可通过请求重试切换线路。
+
 ## API vs HTML 客户端
 
 | 特性 | API 客户端（推荐） | HTML 客户端 |

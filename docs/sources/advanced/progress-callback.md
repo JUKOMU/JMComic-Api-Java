@@ -42,9 +42,9 @@ private static void downloadWithProgress(AbstractJmClient client, String albumId
             .withProgress(p -> {
                 int finished = p.completedImages() + p.FailedImages();
                 double pct = p.totalImages() == 0 ? 0 : (double) finished / p.totalImages();
-                System.out.printf("[%.0f%%] 图片 %d/%d, 章节 %d/%d%n",
+                System.out.printf("[%.0f%%] 已处理图片 %d/%d, 失败 %d, 章节 %d/%d%n",
                         pct * 100,
-                        p.completedImages(), p.totalImages(),
+                        finished, p.totalImages(), p.FailedImages(),
                         p.completedPhotos(), p.totalPhotos());
             })
             .execute();
