@@ -2,7 +2,7 @@ package io.github.jukomu.jmcomic.api.model;
 
 /**
  * @author JUKOMU
- * @Description: 任务列表中的单个任务条目
+ * @Description: 任务列表中的单个任务条目。网页端的任务规则及时间字段为空字符串。
  * @Project: jmcomic-api-java
  * @Date: 2026/4/28
  */
@@ -13,9 +13,9 @@ public record JmTaskItem(
         String name,
         /* 任务类型（如 title） */
         String type,
-        /* 任务头衔内容 */
+        /* 任务内容，如称号、勋章图片或奖励数量 */
         String content,
-        /* 奖励金币数 */
+        /* 任务标注的金币数，购买勋章时为价格 */
         String coin,
         /* 任务规则（JSON字符串） */
         String rule,
@@ -59,16 +59,16 @@ public record JmTaskItem(
     }
 
     /**
-     * 获取头衔内容
+     * 获取任务内容
      *
-     * @return 头衔内容
+     * @return 称号、勋章图片或奖励数量
      */
     public String getContent() {
         return content;
     }
 
     /**
-     * 获取奖励金币数
+     * 获取任务标注的金币数
      *
      * @return 金币数
      */

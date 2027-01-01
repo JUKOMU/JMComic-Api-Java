@@ -36,10 +36,10 @@ public interface JmNovelClient {
     JmNovelDetail getNovelDetail(String novelId);
 
     /**
-     * 获取小说章节正文，仅移动端支持。
+     * 获取小说章节的原始 HTML 和纯文本。
      *
      * @param chapterId 章节ID
-     * @param lang      语言代码
+     * @param lang      语言代码，网页端忽略该参数并返回原文
      * @return 小说章节内容
      */
     JmNovelChapter getNovelChapter(String chapterId, String lang);

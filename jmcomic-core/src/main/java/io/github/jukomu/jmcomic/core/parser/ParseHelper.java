@@ -2,6 +2,7 @@ package io.github.jukomu.jmcomic.core.parser;
 
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException;
 import org.jsoup.nodes.Element;
+import org.jsoup.nodes.Entities;
 
 import java.util.Collections;
 import java.util.List;
@@ -70,6 +71,20 @@ public final class ParseHelper {
     static String selectFirstAttrOrEmpty(Element root, String cssSelector, String attribute) {
         Element element = root.selectFirst(cssSelector);
         return element == null ? "" : element.attr(attribute);
+    }
+
+    /**
+     * 将章节 HTML 转为纯文本。段落之间保留空行，行内换行保留一行，最后解码文本中的实体。
+     */
+    static String novelContentText(String content) {
+        String text = content
+                .replaceAll("(?i)</(?:div|h[1-6]|p|ul|ol|li|blockquote|pre|section|article|header|footer|" +
+                        "table|tr|td|th|dl|dt|dd|figure|figcaption|main|nav|aside|" +
+                        "details|summary|fieldset)>", "\n\n")
+                .replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)<hr\\s*/?>", "\n\n")
+                .replaceAll("<[^>]+>", "");
+        return Entities.unescape(text).replaceAll("\n{3,}", "\n\n").trim();
     }
 
     /**

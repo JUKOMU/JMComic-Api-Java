@@ -58,8 +58,8 @@ client.addFavoriteTags(List.of("标签1", "标签2"));
 client.removeFavoriteTags(List.of("标签1"));
 ```
 
-## 标签屏蔽（仅移动端）
+## 标签屏蔽
 
-通过 `JmTagBlockStatus status = client.getTagsBlock()` 获取独立于收藏的屏蔽设置。`status.tagList()` 中的每项包含标签名称 `tag()`、展示名 `tagLabel()` 和屏蔽标记 `blocked()`。`status.savedTags()` 保留完整的已保存选择。编辑前可检查 `status.canEdit()`、`status.lockReason()` 和 `status.nextEditableAt()`。
+通过 `JmTagBlockStatus status = client.getTagsBlock()` 获取独立于收藏的屏蔽设置。`status.tagList()` 中的每项包含标签名称 `tag()`、展示名 `tagLabel()` 和屏蔽标记 `blocked()`。`status.savedTags()` 保留已保存的选择。网页端的 `lastConfirmAt()` 和 `nextEditableAt()` 为 `null`。
 
-调用 `client.setBlockedTags(tags)` 会用传入的完整列表覆盖原有选择，空列表表示清空。保存可能触发冷却，提交前可查看 `status.confirmNextPreview()`。若无法确认写入结果，应重新读取设置核对，避免重复提交。
+仅移动端支持修改屏蔽设置。编辑前可检查 `status.canEdit()`、`status.lockReason()` 和 `status.nextEditableAt()`。调用 `client.setBlockedTags(tags)` 会用传入的完整列表覆盖原有选择，空列表表示清空。保存可能触发冷却，提交前可查看 `status.confirmNextPreview()`。若无法确认写入结果，应重新读取设置核对，避免重复提交。

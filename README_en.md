@@ -67,7 +67,7 @@ This overview covers the full library. See the [interface reference](docs/source
 * `Chapter reading — all images within a chapter with download URLs`
 * `Search — filter by keyword, sort order and time range. The HTML client also supports category filters.`
 * `Category ranking — browse albums by category ranking`
-* `Category list — category tree and tag blocks`
+* `Category list — category tree, with tag blocks on the API client`
 
 **Download**
 * `Concurrent download — built-in thread pool scheduling for parallel chapter/album downloads`
@@ -394,6 +394,9 @@ client.toggleAlbumFavorite("1064000", "0");
 client.manageFavoriteFolder(FavoriteFolderType.ADD, "0", "New Folder", null);
 client.manageFavoriteFolder(FavoriteFolderType.DELETE, "folderId", null, null);
 
+// Read tag blocking settings
+JmTagBlockStatus blocked = client.getTagsBlock();
+
 // Favorite tags (API client only)
 List<JmTagFavorite> tags = client.getTagsFavorite();
 client.addFavoriteTags(List.of("tag1", "tag2"));
@@ -411,24 +414,27 @@ JmUserInfo user = client.login("username", "password");
 // View profile
 JmUserProfile profile = client.getUserProfile(user.getUid());
 
+// List coin tasks
+JmTaskList tasks = client.getTasks("coin", "");
+
 // Daily check-in
 JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
 
 // List available check-in years
 List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
-```
-
-Profile updates, make-up check-ins and listing check-in months by year require the API client.
-
-```java
-client.editUserProfile(user.getUid(), Map.of("nickname", "new_nick"));
 
 // List check-in months for a selected year
 if (!options.isEmpty()) {
     List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(options.get(0).title());
     months.forEach(item -> System.out.println(item.year() + "-" + item.month()));
 }
+```
+
+Profile updates and make-up check-ins require the API client.
+
+```java
+client.editUserProfile(user.getUid(), Map.of("nickname", "new_nick"));
 ```
 
 `result.msg()` preserves the original check-in receipt. `coin()` and `exp()` return the coins and experience awarded, or `null` if the receipt omits the amounts. Records and progress may take time to update. Avoid resubmitting a successful check-in based on an immediate status query.
@@ -449,7 +455,7 @@ JmNovelPage searchResult = client.searchNovels("keyword");
 JmNovelFavoritePage novelFavorites = client.getNovelFavorites(
     new FavoriteQuery.Builder().folderId(0).page(1).build());
 
-// Read a chapter (API client only)
+// The HTML client ignores the language parameter and returns the original text.
 JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
 
 // Post and reply to novel comments (API client only)
@@ -482,6 +488,9 @@ JmCreatorWorkDetail workDetail = client.getCreatorWorkDetail("workId");
 ```java
 // Latest updates
 JmSearchPage latest = client.getLatest(1);
+
+// Get the category tree
+JmCategoryList categories = client.getCategoriesList();
 
 // Both clients support year and month filters. The HTML client ignores TimeOption when a year is set.
 JmSearchPage monthly = client.search(new SearchQuery.Builder().text("東方").year(2025).month(1).build());

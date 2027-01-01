@@ -20,11 +20,13 @@ System.out.println("标题: " + detail.name());
 System.out.println("作者: " + detail.author());
 ```
 
-## 获取章节内容（仅移动端）
+## 获取章节内容
+
+网页端忽略 `lang` 并返回原文。`content()` 保留 HTML，`contentText()` 返回纯文本。
 
 ```java
 JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
-System.out.println("章节正文: " + chapter.getContent());
+System.out.println("章节正文: " + chapter.contentText());
 ```
 
 ## 搜索小说

@@ -72,7 +72,7 @@ public interface JmClient {
     JmSearchPage getCategories(SearchQuery query);
 
     /**
-     * 获取分类树和标签块，仅移动端支持。
+     * 获取主分类和副分类。网页端按主分类分别查询，分类 ID 为空字符串，标签区块为空列表。
      *
      * @return 分类列表
      */
@@ -276,8 +276,8 @@ public interface JmClient {
     void removeFavoriteTags(List<String> tags);
 
     /**
-     * 获取当前账号的标签屏蔽设置，包含可选标签、已保存选择、编辑权限及冷却时间。
-     * 屏蔽设置与标签收藏相互独立，仅移动端支持。
+     * 获取当前账号的标签屏蔽设置，包含可选标签、已保存选择和编辑权限。
+     * 网页端不提供上次确认时间和下次可编辑时间。
      */
     JmTagBlockStatus getTagsBlock();
 
@@ -429,10 +429,10 @@ public interface JmClient {
     JmTrackingPage getAlbumTrackingList(int page);
 
     /**
-     * 获取任务列表，仅移动端支持。
+     * 获取任务列表。网页端合并各页可见的任务，不提供任务规则和起止时间。
      *
-     * @param type   任务类型
-     * @param filter 筛选条件
+     * @param type   任务类型，称号为 {@code title}，勋章为 {@code badge}，金币为 {@code coin}，经验为 {@code exp}
+     * @param filter 筛选条件，查询称号或勋章时，空字符串表示我的，{@code all} 表示全部
      * @return 任务列表
      */
     JmTaskList getTasks(String type, String filter);
@@ -517,14 +517,14 @@ public interface JmClient {
      * 获取签到历史可筛选的年份。
      *
      * @param userId 当前用户 ID，网页端忽略该参数，可传 {@code null}
-     * @return 按服务端顺序排列的年份选项，移动端可将标题传给 {@link #filterDailyCheckInList(String)}
+     * @return 按服务端顺序排列的年份选项，可将标题传给 {@link #filterDailyCheckInList(String)}
      * @throws ResponseException      服务端返回业务错误
      * @throws ParseResponseException 响应数据缺失或选项格式异常
      */
     List<JmDailyCheckInOption> getDailyCheckInOptions(String userId);
 
     /**
-     * 按年份筛选签到历史中的月份，仅移动端支持。
+     * 按年份筛选签到历史中的月份。网页端的月份条目 ID 为空字符串。
      *
      * @param filter 年份选项的 {@link JmDailyCheckInOption#title()}，例如 "2025"
      * @return 按服务端顺序排列的月份条目

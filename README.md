@@ -37,7 +37,7 @@
 * `章节阅读 — 获取章节内所有图片及下载URL`
 * `搜索本子 — 按关键词、排序和时间范围筛选，网页端还可指定分类`
 * `分类排行 — 按分类获取排行列表`
-* `分类列表 — 获取分类树及标签区块`
+* `分类列表 — 获取分类树，移动端还提供标签区块`
 
 **下载**
 * `并发下载 — 内置线程池调度，支持章节/本子并行下载`
@@ -399,6 +399,9 @@ client.toggleAlbumFavorite("1064000", "0");
 client.manageFavoriteFolder(FavoriteFolderType.ADD, "0", "新文件夹", null);
 client.manageFavoriteFolder(FavoriteFolderType.DELETE, "folderId", null, null);
 
+// 查询标签屏蔽设置
+JmTagBlockStatus blocked = client.getTagsBlock();
+
 // 收藏标签（仅移动端）
 List<JmTagFavorite> tags = client.getTagsFavorite();
 client.addFavoriteTags(List.of("标签1", "标签2"));
@@ -416,24 +419,27 @@ JmUserInfo user = client.login("username", "password");
 // 获取资料
 JmUserProfile profile = client.getUserProfile(user.getUid());
 
+// 查询金币任务
+JmTaskList tasks = client.getTasks("coin", "");
+
 // 每日签到
 JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
 
 // 获取签到历史的年份选项
 List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
-```
-
-编辑资料、补签和按年份查询签到月份仅移动端支持。
-
-```java
-client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
 
 // 按年份查询签到月份
 if (!options.isEmpty()) {
     List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(options.get(0).title());
     months.forEach(item -> System.out.println(item.year() + " 年 " + item.month() + " 月"));
 }
+```
+
+编辑资料和补签仅移动端支持。
+
+```java
+client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
 ```
 
 签到成功后，`result.msg()` 保留原始回执，`coin()` 和 `exp()` 分别返回本次获得的金币和经验，未提供时为 `null`。签到记录和进度可能延迟更新，请勿因立即查询仍显示未签而重复提交。
@@ -454,7 +460,7 @@ JmNovelPage searchResult = client.searchNovels("关键词");
 JmNovelFavoritePage novelFavorites = client.getNovelFavorites(
     new FavoriteQuery.Builder().folderId(0).page(1).build());
 
-// 获取章节正文（仅移动端）
+// 获取章节正文，网页端忽略语言参数并返回原文
 JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
 
 // 发表和回复小说评论（仅移动端）
@@ -487,6 +493,9 @@ JmCreatorWorkDetail workDetail = client.getCreatorWorkDetail("workId");
 ```java
 // 最新上架
 JmSearchPage latest = client.getLatest(1);
+
+// 获取分类树
+JmCategoryList categories = client.getCategoriesList();
 
 // 两端均可按年月搜索，网页端指定年份后忽略 TimeOption
 JmSearchPage monthly = client.search(new SearchQuery.Builder().text("東方").year(2025).month(1).build());

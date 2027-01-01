@@ -88,12 +88,12 @@ JmSearchPage result = client.getCategories(query);
 
 ## 分类列表
 
-仅移动端支持获取分类树和标签块。
+两端均可获取分类树。网页端逐个查询主分类，主分类和副分类的 ID 为空字符串，可通过 `slug()` 区分。`totalAlbums()` 保留网页显示的数量，如 `10000+`。标签区块仅移动端提供。
 
 ```java
 JmCategoryList categories = client.getCategoriesList();
 
-// 标签区块
+// 标签区块（网页端为空列表）
 for (JmCategoryBlock block : categories.blocks()) {
     System.out.println("区块: " + block.title());
     block.content().forEach(item ->
@@ -102,5 +102,5 @@ for (JmCategoryBlock block : categories.blocks()) {
 
 // 分类树
 categories.categories().forEach(item ->
-        System.out.printf("[%s] %s%n", item.id(), item.name()));
+        System.out.printf("[%s] %s%n", item.slug(), item.name()));
 ```

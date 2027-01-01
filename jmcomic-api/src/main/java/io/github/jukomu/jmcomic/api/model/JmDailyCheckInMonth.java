@@ -3,7 +3,7 @@ package io.github.jukomu.jmcomic.api.model;
 /**
  * 签到历史中的月份条目，保留服务端返回的年月格式。
  *
- * @param id    月份条目 ID
+ * @param id    月份条目 ID，网页端为空字符串
  * @param year  年份
  * @param month 月份
  * @param img   图片信息，未提供时为 null

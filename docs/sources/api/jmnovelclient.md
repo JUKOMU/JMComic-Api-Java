@@ -1,6 +1,6 @@
 # JmNovelClient 接口
 
-两端均可浏览和搜索小说、查看详情、点赞及查询收藏。读取章节正文、发表或回复评论、修改收藏和管理收藏夹仅移动端支持。
+两端均可浏览和搜索小说、查看详情、读取章节正文、点赞及查询收藏。发表或回复评论、修改收藏和管理收藏夹仅移动端支持。
 
 ## 方法列表
 
@@ -32,7 +32,7 @@ JmNovelPage result = client.searchNovels("关键词");
 JmNovelFavoritePage favorites = client.getNovelFavorites(
         new FavoriteQuery.Builder().folderId(0).page(1).build());
 
-// 获取章节正文（仅移动端）
+// 获取章节正文，网页端忽略语言参数并返回原文
 JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
 
 // 发表评论（仅移动端）

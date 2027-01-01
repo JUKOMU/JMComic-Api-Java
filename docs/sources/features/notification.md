@@ -1,6 +1,6 @@
 # 通知与追踪
 
-通知和任务仅移动端支持。两端均可查询连载追踪和浏览历史。
+通知仅移动端支持。两端均可查询任务列表、连载追踪和浏览历史。
 
 ## 通知列表
 
@@ -59,6 +59,9 @@ client.deleteWatchHistory("albumId");
 
 ## 任务系统
 
+任务类型包括称号 `title`、勋章 `badge`、金币 `coin` 和经验 `exp`。查询称号或勋章时，第二个参数传空字符串查看已获得的项目，传 `"all"` 查看全部。网页端会合并各页可见的任务，任务规则和起止时间为空字符串。
+
 ```java
-JmTaskList tasks = client.getTasks("type", "filter");
+JmTaskList tasks = client.getTasks("coin", "");
+JmTaskList badges = client.getTasks("badge", "all");
 ```

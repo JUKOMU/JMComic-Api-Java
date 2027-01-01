@@ -31,7 +31,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getPhoto(String photoId)` | `JmPhoto` | 获取章节详情 |
 | `search(SearchQuery query)` | `JmSearchPage` | 搜索本子，网页端指定年份后忽略 `TimeOption` |
 | `getCategories(SearchQuery query)` | `JmSearchPage` | 获取分类排行 |
-| `getCategoriesList()` | `JmCategoryList` | 获取分类列表，仅移动端 |
+| `getCategoriesList()` | `JmCategoryList` | 获取分类列表 |
 | `fetchImageBytes(JmImage image)` | `byte[]` | 获取图片二进制数据 |
 | `getAlbumDownloadInfo(String albumId)` | `JmAlbumDownloadInfo` | 获取本子下载信息，仅移动端 |
 
@@ -66,7 +66,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getTagsFavorite()` | `List<JmTagFavorite>` | 获取收藏标签，仅移动端 |
 | `addFavoriteTags(List)` | `void` | 添加收藏标签，仅移动端 |
 | `removeFavoriteTags(List)` | `void` | 删除收藏标签，仅移动端 |
-| `getTagsBlock()` | `JmTagBlockStatus` | 获取屏蔽选择、可选标签和编辑权限，仅移动端 |
+| `getTagsBlock()` | `JmTagBlockStatus` | 获取屏蔽选择、可选标签和编辑权限 |
 | `setBlockedTags(List<String>)` | `void` | 覆盖全部屏蔽选择，空列表表示清空，仅移动端 |
 
 ## 发现
@@ -94,7 +94,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 
 ## 签到
 
-查询签到状态、今日签到和获取签到年份时，移动端传入当前用户 ID，网页端忽略该参数，可传 `null`。补签和按年份查询签到月份仅移动端支持。
+查询签到状态、今日签到和获取签到年份时，移动端传入当前用户 ID，网页端忽略该参数，可传 `null`。仅移动端支持补签。
 
 | 方法 | 返回类型 | 说明 |
 |------|----------|------|
@@ -111,4 +111,4 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getWatchHistory()` | `List<JmAlbumMeta>` | 获取服务器保留的最近 20 条浏览历史 |
 | `deleteWatchHistory(String)` | `void` | 删除历史 |
 | `toggleAlbumLike(String)` | `void` | 为本子点赞，不支持取消点赞 |
-| `getTasks(String, String)` | `JmTaskList` | 任务列表，仅移动端 |
+| `getTasks(String, String)` | `JmTaskList` | 任务列表 |

@@ -630,7 +630,9 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmTagBlockStatus getTagsBlock() {
-        throw new UnsupportedOperationException("Getting blocked tags via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("user")
+                .addPathSegment(getLoggedInUserName()).addPathSegment("tag_block").build();
+        return HtmlParser.parseTagBlockStatus(executeGetRequest(url).requireAccountContent());
     }
 
     @Override
@@ -640,7 +642,16 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmCategoryList getCategoriesList() {
-        throw new UnsupportedOperationException("Get categories list via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl albums = newHttpUrlBuilder().addPathSegment("albums").build();
+        Map<String, String> menu = HtmlParser.parseCategoryMenu(executeGetRequest(albums).requireHtml());
+        // 排行首页只列主分类，副分类菜单随各自的排行页返回。
+        List<JmCategoryListItem> categories = new ArrayList<>(menu.size());
+        for (Map.Entry<String, String> entry : menu.entrySet()) {
+            HttpUrl url = albums.newBuilder().addPathSegment(entry.getKey()).build();
+            String html = executeGetRequest(url).requireHtml();
+            categories.add(HtmlParser.parseCategoryListItem(html, entry.getKey(), entry.getValue()));
+        }
+        return new JmCategoryList(categories, List.of());
     }
 
     // == 小说与创作者 ==
@@ -666,7 +677,10 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmNovelChapter getNovelChapter(String chapterId, String lang) {
-        throw new UnsupportedOperationException("Get novel chapter via HTML client is not currently supported. Use JmApiClient instead.");
+        // 网页的简繁转换由浏览器完成，服务端只返回原文。
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("novelchapters").addPathSegment(chapterId).build();
+        JmHtmlResponse response = executeGetRequest(url);
+        return HtmlParser.parseNovelChapter(response.requireHtml(), chapterId, response.getUrl());
     }
 
     @Override
@@ -814,7 +828,36 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmTaskList getTasks(String type, String filter) {
-        throw new UnsupportedOperationException("Get tasks via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl.Builder url = newHttpUrlBuilder().addPathSegment("user")
+                .addPathSegment(getLoggedInUserName()).addPathSegment("achievements");
+        if (StringUtils.isNotBlank(type)) {
+            url.addQueryParameter("type", type);
+        }
+        if (StringUtils.isNotBlank(filter)) {
+            url.addQueryParameter("filter", filter);
+        }
+
+        // 勋章等列表按页展示，保留网页顺序并防止重复页被当作新任务。
+        Map<String, JmTaskItem> tasks = new LinkedHashMap<>();
+        int lastPage = 1;
+        for (int page = 1; page <= lastPage; page++) {
+            if (page > 1) {
+                url.setQueryParameter("page", String.valueOf(page));
+            }
+            String html = executeGetRequest(url.build()).requireAccountContent();
+            HtmlParser.TaskPage result = HtmlParser.parseTaskPage(html, type, page);
+            if (page == 1) {
+                lastPage = result.lastPage();
+            }
+            int previous = tasks.size();
+            for (JmTaskItem item : result.items()) {
+                tasks.putIfAbsent(item.id(), item);
+            }
+            if (lastPage > 1 && tasks.size() == previous) {
+                throw new ParseResponseException("任务分页未返回新任务");
+            }
+        }
+        return new JmTaskList("", "", List.copyOf(tasks.values()));
     }
 
     @Override
@@ -966,14 +1009,24 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public List<JmDailyCheckInOption> getDailyCheckInOptions(String userId) {
-        HttpUrl url = newHttpUrlBuilder().addPathSegment("user")
-                .addPathSegment(getLoggedInUserName()).addPathSegment("daily").build();
-        return HtmlParser.parseDailyCheckInOptions(executeGetRequest(url).requireAccountContent());
+        return HtmlParser.parseDailyCheckInOptions(getDailyHistoryPage(null));
     }
 
     @Override
     public List<JmDailyCheckInMonth> filterDailyCheckInList(String filter) {
-        throw new UnsupportedOperationException("Filter daily checkin list via HTML client is not currently supported. Use JmApiClient instead.");
+        if (StringUtils.isBlank(filter)) {
+            throw new IllegalArgumentException("签到年份筛选条件不能为空");
+        }
+        return HtmlParser.parseDailyCheckInMonths(getDailyHistoryPage(filter), filter);
+    }
+
+    private String getDailyHistoryPage(String year) {
+        HttpUrl.Builder url = newHttpUrlBuilder().addPathSegment("user")
+                .addPathSegment(getLoggedInUserName()).addPathSegment("daily");
+        if (year != null) {
+            url.addQueryParameter("year", year);
+        }
+        return executeGetRequest(url.build()).requireAccountContent();
     }
 
     @Override

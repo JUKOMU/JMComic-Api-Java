@@ -4,7 +4,7 @@ import java.util.List;
 
 /**
  * @author JUKOMU
- * @Description: 小说章节内容（从 getNovelChapter API 返回）
+ * @Description: 小说章节内容。网页端的收藏数、浏览量、点赞数和时间字段为空字符串。
  * @Project: jmcomic-api-java
  * @Date: 2026/4/27
  */

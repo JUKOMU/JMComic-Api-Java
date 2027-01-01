@@ -7,7 +7,7 @@ package io.github.jukomu.jmcomic.api.model;
  * @Date: 2026/4/27
  */
 public record JmSubCategoryItem(
-        /* 子分类ID */
+        /* 子分类 ID，网页端为空字符串 */
         String cid,
         /* 子分类名称 */
         String name,

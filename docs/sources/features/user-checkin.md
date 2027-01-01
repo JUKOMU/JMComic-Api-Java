@@ -83,7 +83,7 @@ JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyI
 List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
 ```
 
-仅移动端支持按年份查询签到月份。
+将年份选项的 `title()` 传给 `filterDailyCheckInList` 查询该年的签到月份。
 
 ```java
 if (!options.isEmpty()) {
@@ -91,11 +91,11 @@ if (!options.isEmpty()) {
     String year = options.get(0).title();
     List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(year);
     for (JmDailyCheckInMonth item : months) {
-        System.out.printf("%s 年 %s 月（ID %s）%n", item.year(), item.month(), item.id());
+        System.out.printf("%s 年 %s 月%n", item.year(), item.month());
     }
 }
 ```
 
-两个列表均保留服务端顺序。月份条目的 `id`、`year`、`month` 保留字符串原文，`img` 未提供时为 `null`。旧代码若按 `Map` 读取元素，升级后请改用模型访问器，例如 `option.title()` 或 `option.getTitle()`。
+两个列表均保留服务端顺序。月份条目的 `id`、`year`、`month` 均为字符串，网页端的 `id` 为空字符串。未提供图片或仅显示占位图时，`img` 为 `null`。旧代码若按 `Map` 读取元素，升级后请改用模型访问器，例如 `option.title()` 或 `option.getTitle()`。
 
-筛选条件为 `null` 或空白时抛出 `IllegalArgumentException`。仅服务端明确返回 `list: []` 时得到空列表。业务错误抛出 `ResponseException`，缺少响应数据或列表结构异常时抛出 `ParseResponseException`，解码异常会向调用方传递。
+筛选条件为 `null` 或空白时抛出 `IllegalArgumentException`。业务错误抛出 `ResponseException`。响应数据缺失、列表结构异常或网页选中的年份与请求不符时抛出 `ParseResponseException`。
