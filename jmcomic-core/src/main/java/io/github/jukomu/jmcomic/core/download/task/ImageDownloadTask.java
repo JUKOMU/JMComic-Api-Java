@@ -136,14 +136,21 @@ public class ImageDownloadTask extends BaseDownloadTask {
 
     @Override
     public void cancel() {
-        if (transitState(TaskState.RUNNING, TaskState.CANCELLING) ||
-                transitState(TaskState.PENDING, TaskState.CANCELLED) ||
-                transitState(TaskState.QUEUED, TaskState.CANCELLED) ||
-                transitState(TaskState.PAUSED, TaskState.CANCELLED)) {
-            notifyStateChanged(currentState());
-            if (this.networkCall != null) {
-                this.networkCall.cancel();
+        TaskState target;
+        synchronized (stateLock) {
+            if (state == TaskState.CANCELLING || state.isTerminal()) {
+                return;
             }
+            target = state == TaskState.RUNNING ? TaskState.CANCELLING : TaskState.CANCELLED;
+            state = target;
+            if (target == TaskState.CANCELLED) {
+                recordEndTimestamp();
+            }
+        }
+        notifyStateChanged(target);
+        Call call = networkCall;
+        if (call != null) {
+            call.cancel();
         }
     }
 
@@ -163,6 +170,10 @@ public class ImageDownloadTask extends BaseDownloadTask {
 
         Call currentCall = imageClient.newCall(request);
         this.networkCall = currentCall;
+        // 取消请求可能先于网络调用的创建。
+        if (!isState(TaskState.RUNNING)) {
+            throw new IOException("Download interrupted before request");
+        }
 
         try (Response response = currentCall.execute()) {
 
@@ -253,12 +264,7 @@ public class ImageDownloadTask extends BaseDownloadTask {
                     notifyProgressUpdate(finalPartialProgress);
                 }
 
-                byte[] content = baos.toByteArray();
-
-                if (image.isGif()) {
-                    return content;
-                }
-                return JmImageTool.decryptImage(content, image);
+                return JmImageTool.decryptImage(baos.toByteArray(), image);
             }
         }
     }
@@ -273,8 +279,8 @@ public class ImageDownloadTask extends BaseDownloadTask {
         String safeFilename = FileUtils.sanitizeFilename(localFilePath.getFileName().toString());
         localFilePath = parent != null ? parent.resolve(safeFilename) : Path.of(safeFilename);
 
-        // 检查文件是否已存在，避免重复下载
-        if (Files.exists(localFilePath)) {
+        // 零字节文件不算已下载，取得有效图片后再替换。
+        if (Files.isRegularFile(localFilePath) && Files.size(localFilePath) > 0) {
             // 尝试清理可能残留的 .tmp 文件（如上次下载在 move 前中断）
             tempFilePath = localFilePath.resolveSibling(localFilePath.getFileName() + ".tmp");
             if (Files.exists(tempFilePath)) {

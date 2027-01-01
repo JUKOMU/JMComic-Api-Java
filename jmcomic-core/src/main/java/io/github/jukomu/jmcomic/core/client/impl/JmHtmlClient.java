@@ -20,7 +20,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.time.LocalDate;
@@ -68,7 +67,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
                 return;
             }
             logger.warn("从 JmPub 获取的域名列表为空。");
-        } catch (JmComicException | UncheckedIOException e) {
+        } catch (JmComicException e) {
             logger.warn("从 JmPub 获取域名列表失败: {}", e.getMessage());
         }
 

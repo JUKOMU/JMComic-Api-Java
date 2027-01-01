@@ -40,10 +40,7 @@ public class PhotoDownloadTask extends BaseDownloadTask implements TaskObserver 
             for (BaseDownloadTask childTask : this.childTasks) {
                 downloadManager.submit(childTask);
             }
-            TaskState terminalState = aggregateTerminalState();
-            if (terminalState != null) {
-                doAggregateTerminalState(terminalState);
-            }
+            finishIfReady();
         }
     }
 
@@ -67,15 +64,7 @@ public class PhotoDownloadTask extends BaseDownloadTask implements TaskObserver 
 
     @Override
     public void cancel() {
-        if (transitState(TaskState.RUNNING, TaskState.CANCELLING) ||
-                transitState(TaskState.PENDING, TaskState.CANCELLED) ||
-                transitState(TaskState.QUEUED, TaskState.CANCELLED) ||
-                transitState(TaskState.PAUSED, TaskState.CANCELLED)) {
-            notifyStateChanged(currentState());
-            for (BaseDownloadTask childTask : this.childTasks) {
-                childTask.cancel();
-            }
-        }
+        cancelChildren();
     }
 
     public JmPhoto getPhoto() {
@@ -84,91 +73,51 @@ public class PhotoDownloadTask extends BaseDownloadTask implements TaskObserver 
 
     @Override
     public void onStateChanged(BaseDownloadTask task, TaskState newState) {
-        if (newState.isTerminal() && !countedTerminalTasks.add(task.getTaskId())) {
-            // 已计数
+        if (!newState.isTerminal() || !countedTerminalTasks.add(task.getTaskId())) {
             return;
         }
-        if (newState.isTerminal()) {
-            DownloadResult result = task.getCurrentDownloadResult();
-            for (Path path : result.getSuccessfulFiles()) {
-                addSuccessfulFile(path);
-            }
-            for (Map.Entry<JmImage, Exception> entry : result.getFailedTasks().entrySet()) {
-                addFailedTask(entry.getKey(), entry.getValue());
-            }
-        }
-        switch (newState) {
-            case COMPLETED:
-                synchronized (counterLock) {
-                    this.completedCount++;
-                }
-                break;
-            case FAILED:
-                synchronized (counterLock) {
-                    this.failedCount++;
-                }
-                break;
-            case CANCELLED:
-                synchronized (counterLock) {
-                    this.cancelledCount++;
-                }
-                break;
-            case SKIPPED:
-                synchronized (counterLock) {
-                    this.skippedCount++;
-                }
-                break;
-            default:
-                break;
-        }
-
-        TaskState terminalState = aggregateTerminalState();
-        if (terminalState == null) {
-            // 子任务没有全部结束
-            return;
-        }
-
-        if (doAggregateTerminalState(terminalState)) {
-            // 当前任务处于终态
-            DownloadResult result = getCurrentDownloadResult();
-            notifyFinish(result);
-        }
+        // 子任务的最后一次字节通知早于终态，更新计数后再生成进度快照。
+        publishProgress(() -> {
+            recordChildResult(task, newState);
+            return createProgressSnapshot();
+        });
     }
 
     @Override
     public void onProgressUpdate(BaseDownloadTask task, DownloadProgress progress) {
-        synchronized (progressLock) {
-            long totalDownloadedBytes = 0;
-            long totalBytes = 0;
-            for (BaseDownloadTask childTask : childTasks) {
-                long bytes = childTask.getDownloadedBytes();
-                long childTotalBytes = childTask.getTotalBytes();
-                // 统计总字节数
-                if (childTotalBytes == -1) {
-                    childTotalBytes = bytes;
-                }
-                totalDownloadedBytes += bytes;
-                totalBytes += childTotalBytes;
+        publishProgress(this::createProgressSnapshot);
+    }
+
+    private DownloadProgress createProgressSnapshot() {
+        long totalDownloadedBytes = 0;
+        long totalBytes = 0;
+        for (BaseDownloadTask childTask : childTasks) {
+            long bytes = childTask.getDownloadedBytes();
+            long childTotalBytes = childTask.getTotalBytes();
+            // 统计总字节数
+            if (childTotalBytes == -1) {
+                childTotalBytes = bytes;
             }
-            this.downloadedBytes = totalDownloadedBytes;
-            this.totalBytes = totalBytes;
-            DownloadProgress partialProgress = new DownloadProgress(
-                    this.photo.getAlbumId(),
-                    null,
-                    this.photo.getId(),
-                    this.photo.getTitle(),
-                    this.completedCount + this.skippedCount,
-                    this.failedCount + this.cancelledCount,
-                    this.childTasks.size(),
-                    0,
-                    0,
-                    0,
-                    false,
-                    totalDownloadedBytes,
-                    String.valueOf(System.currentTimeMillis())
-            );
-            notifyProgressUpdate(partialProgress);
+            totalDownloadedBytes += bytes;
+            totalBytes += childTotalBytes;
         }
+        this.downloadedBytes = totalDownloadedBytes;
+        this.totalBytes = totalBytes;
+        return new DownloadProgress(
+                this.photo.getAlbumId(),
+                null,
+                this.photo.getId(),
+                this.photo.getTitle(),
+                this.completedCount + this.skippedCount,
+                this.failedCount + this.cancelledCount,
+                this.childTasks.size(),
+                0,
+                0,
+                0,
+                false,
+                totalDownloadedBytes,
+                String.valueOf(System.currentTimeMillis())
+        );
     }
 
     @Override

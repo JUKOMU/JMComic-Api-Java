@@ -5,10 +5,14 @@ import io.github.jukomu.jmcomic.api.download.DownloadResult;
 import io.github.jukomu.jmcomic.api.download.enums.TaskState;
 import io.github.jukomu.jmcomic.api.download.enums.TaskType;
 import io.github.jukomu.jmcomic.api.model.JmImage;
+import io.github.jukomu.jmcomic.api.model.JmPhotoMeta;
 
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * @author JUKOMU
@@ -31,9 +35,9 @@ public abstract class BaseDownloadTask implements Runnable {
     // 注册的观察者
     protected List<TaskObserver> observers = new CopyOnWriteArrayList<>();
     // 预计需要处理的总字节数，未知时为 -1，不保证等于最终文件大小
-    protected long totalBytes = -1;
+    protected volatile long totalBytes = -1;
     // 已读取并处理的字节数，用于进度/速度统计
-    protected long downloadedBytes = 0;
+    protected volatile long downloadedBytes = 0;
     // 任务创建时间
     protected final String createTimestamp;
     // 任务开始运行时间
@@ -41,25 +45,30 @@ public abstract class BaseDownloadTask implements Runnable {
     // 任务结束时间(处于任意终态)
     protected String endTimestamp;
     // 成功的任务数
-    protected int completedCount = 0;
+    protected volatile int completedCount = 0;
     // 失败的任务数
-    protected int failedCount = 0;
+    protected volatile int failedCount = 0;
     // 取消的任务数
-    protected int cancelledCount = 0;
+    protected volatile int cancelledCount = 0;
     // 跳过的任务数
-    protected int skippedCount = 0;
+    protected volatile int skippedCount = 0;
     // 部分成功的任务数
-    protected int completedWithErrorsCount = 0;
+    protected volatile int completedWithErrorsCount = 0;
     // 下载结果
     protected List<Path> successfulFiles = new ArrayList<>();
     protected Map<JmImage, Exception> failedTasks = new HashMap<>();
+    private final Map<JmPhotoMeta, Exception> failedPhotos = new HashMap<>();
 
     // 状态锁
     protected final Object stateLock = new Object();
+    // 子任务可能在收到取消请求时同步回调，待取消通知发完再汇总。
+    private boolean cancellingChildren;
     // 计数器锁
     protected final Object counterLock = new Object();
     // 进度锁
     protected final Object progressLock = new Object();
+    // 仅汇总子任务的父任务需要进度队列，正在通知的快照保留在队首。
+    private Deque<DownloadProgress> pendingProgress;
     // 结果锁
     protected final Object resultLock = new Object();
 
@@ -185,21 +194,22 @@ public abstract class BaseDownloadTask implements Runnable {
         }
     }
 
-    public DownloadResult getCurrentDownloadResult() {
+    /**
+     * 保留章节详情获取失败的原因，不构造虚拟图片。
+     */
+    public void addFailedPhoto(JmPhotoMeta photo, Exception error) {
         synchronized (resultLock) {
-            List<Path> copyList;
-            Map<JmImage, Exception> copyMap;
-            if (this.successfulFiles.isEmpty()) {
-                copyList = new ArrayList<>();
-            } else {
-                copyList = List.copyOf(this.successfulFiles);
-            }
-            if (this.failedTasks.isEmpty()) {
-                copyMap = new HashMap<>();
-            } else {
-                copyMap = Map.copyOf(this.failedTasks);
-            }
-            return new DownloadResult(copyList, copyMap);
+            failedPhotos.putIfAbsent(photo, error);
+        }
+    }
+
+    public DownloadResult getCurrentDownloadResult() {
+        TaskState current = currentState();
+        boolean incomplete = current == TaskState.CANCELLED || current == TaskState.CANCELLING
+                || current == TaskState.FAILED || current == TaskState.COMPLETED_WITH_ERRORS || cancelledCount > 0;
+        synchronized (resultLock) {
+            return new DownloadResult(List.copyOf(successfulFiles), Map.copyOf(failedTasks),
+                    Map.copyOf(failedPhotos), incomplete);
         }
     }
 
@@ -222,6 +232,40 @@ public abstract class BaseDownloadTask implements Runnable {
 
     public abstract void cancel();
 
+    /**
+     * 运行中的父任务等待所有子任务结束，未运行的父任务可以直接取消。
+     */
+    protected void cancelChildren() {
+        TaskState target;
+        synchronized (stateLock) {
+            if (state == TaskState.CANCELLING || state.isTerminal()) {
+                return;
+            }
+            target = state == TaskState.RUNNING ? TaskState.CANCELLING : TaskState.CANCELLED;
+            state = target;
+            cancellingChildren = true;
+        }
+        try {
+            if (target == TaskState.CANCELLING) {
+                notifyStateChanged(target);
+            }
+            for (BaseDownloadTask child : childTasks) {
+                child.cancel();
+            }
+        } finally {
+            synchronized (stateLock) {
+                cancellingChildren = false;
+            }
+        }
+        if (target == TaskState.CANCELLED) {
+            recordEndTimestamp();
+            notifyStateChanged(target);
+            notifyFinish(getCurrentDownloadResult());
+        } else {
+            finishIfReady();
+        }
+    }
+
     // 状态迁移
     protected boolean canTransit(TaskState from, TaskState to) {
         switch (from) {
@@ -232,15 +276,18 @@ public abstract class BaseDownloadTask implements Runnable {
                         || to == TaskState.FAILED;
 
             case QUEUED:
+                // 通知入队后，执行器仍可能拒绝接收任务。
                 return to == TaskState.RUNNING
                         || to == TaskState.PAUSED
                         || to == TaskState.CANCELLING
                         || to == TaskState.CANCELLED
+                        || to == TaskState.FAILED
                         || to == TaskState.SKIPPED;
 
             case RUNNING:
                 return to == TaskState.PAUSED
                         || to == TaskState.CANCELLING
+                        || to == TaskState.CANCELLED
                         || to == TaskState.COMPLETED
                         || to == TaskState.COMPLETED_WITH_ERRORS
                         || to == TaskState.FAILED
@@ -289,6 +336,26 @@ public abstract class BaseDownloadTask implements Runnable {
         }
     }
 
+    /**
+     * 子任务的结果先于计数合并，最后一个子任务结束时即可取得完整报告。
+     */
+    protected void recordChildResult(BaseDownloadTask task, TaskState terminalState) {
+        DownloadResult result = task.getCurrentDownloadResult();
+        result.getSuccessfulFiles().forEach(this::addSuccessfulFile);
+        result.getFailedTasks().forEach(this::addFailedTask);
+        result.getFailedPhotos().forEach(this::addFailedPhoto);
+        synchronized (counterLock) {
+            switch (terminalState) {
+                case COMPLETED -> completedCount++;
+                case FAILED -> failedCount++;
+                case CANCELLED -> cancelledCount++;
+                case SKIPPED -> skippedCount++;
+                case COMPLETED_WITH_ERRORS -> completedWithErrorsCount++;
+                default -> throw new IllegalArgumentException("子任务尚未结束");
+            }
+        }
+    }
+
     // 聚合状态判断
     protected TaskState aggregateTerminalState() {
         synchronized (counterLock) {
@@ -298,60 +365,80 @@ public abstract class BaseDownloadTask implements Runnable {
                 return null;
             }
 
-            if (completedCount == total) {
+            if (total > 0 && skippedCount == total) {
+                return TaskState.SKIPPED;
+            } else if (completedCount + skippedCount == total) {
                 return TaskState.COMPLETED;
-            } else if (completedWithErrorsCount == total) {
-                return TaskState.COMPLETED_WITH_ERRORS;
             } else if (failedCount == total) {
                 return TaskState.FAILED;
             } else if (cancelledCount == total) {
                 return TaskState.CANCELLED;
-            } else if (skippedCount == total) {
-                return TaskState.SKIPPED;
             }
             return TaskState.COMPLETED_WITH_ERRORS;
         }
     }
 
-    // 设置聚合状态
+    /**
+     * 子任务全部结束后提交父任务终态。取消请求与最后一个子任务完成可能并发发生，
+     * 在同一把状态锁内决定终态，保留取消前已经完成的文件和失败记录。
+     */
     protected boolean doAggregateTerminalState(TaskState terminalState) {
-        if (terminalState == TaskState.COMPLETED) {
-            // 全部成功
-            if (transitState(TaskState.RUNNING, TaskState.COMPLETED)) {
-                recordEndTimestamp();
-                notifyStateChanged(TaskState.COMPLETED);
-                return true;
+        synchronized (stateLock) {
+            if (cancellingChildren || !terminalState.isTerminal()) {
+                return false;
             }
-        } else if (terminalState == TaskState.CANCELLED) {
-            // 全部取消
-            if (transitState(TaskState.CANCELLING, TaskState.CANCELLED)) {
-                recordEndTimestamp();
-                notifyStateChanged(TaskState.CANCELLED);
-                return true;
+            if (state == TaskState.CANCELLING) {
+                terminalState = TaskState.CANCELLED;
+            } else if (state != TaskState.RUNNING) {
+                return false;
             }
-        } else if (terminalState == TaskState.FAILED) {
-            // 全部失败
-            if (transitState(TaskState.RUNNING, TaskState.FAILED)) {
-                recordEndTimestamp();
-                notifyStateChanged(TaskState.FAILED);
-                return true;
+            state = terminalState;
+            recordEndTimestamp();
+        }
+        notifyStateChanged(terminalState);
+        return true;
+    }
+
+    /**
+     * 在进度锁内更新子任务计数并生成快照，锁外按顺序通知观察者。
+     * 并发上报或回调中取消产生的新进度由当前通知线程继续发送，避免父子任务互相等待。
+     */
+    protected void publishProgress(Supplier<DownloadProgress> snapshot) {
+        DownloadProgress next;
+        synchronized (progressLock) {
+            next = snapshot.get();
+            if (pendingProgress == null) {
+                pendingProgress = new ArrayDeque<>();
             }
-        } else if (terminalState == TaskState.SKIPPED) {
-            // 全部跳过
-            if (transitState(TaskState.RUNNING, TaskState.SKIPPED)) {
-                recordEndTimestamp();
-                notifyStateChanged(TaskState.SKIPPED);
-                return true;
-            }
-        } else if (terminalState == TaskState.COMPLETED_WITH_ERRORS) {
-            // 部分成功
-            if (transitState(TaskState.RUNNING, TaskState.COMPLETED_WITH_ERRORS)) {
-                recordEndTimestamp();
-                notifyStateChanged(TaskState.COMPLETED_WITH_ERRORS);
-                return true;
+            pendingProgress.addLast(next);
+            if (pendingProgress.size() > 1) {
+                return;
             }
         }
-        return false;
+        while (next != null) {
+            notifyProgressUpdate(next);
+            synchronized (progressLock) {
+                pendingProgress.removeFirst();
+                next = pendingProgress.peekFirst();
+            }
+        }
+        finishIfReady();
+    }
+
+    /**
+     * 启动、取消和最后一次进度回调都可能触发汇总。进度尚未发完时，由通知线程负责收尾。
+     */
+    protected void finishIfReady() {
+        TaskState terminal;
+        synchronized (progressLock) {
+            if (pendingProgress != null && !pendingProgress.isEmpty()) {
+                return;
+            }
+            terminal = aggregateTerminalState();
+        }
+        if (terminal != null && doAggregateTerminalState(terminal)) {
+            notifyFinish(getCurrentDownloadResult());
+        }
     }
 
     // 广播方法
@@ -364,7 +451,12 @@ public abstract class BaseDownloadTask implements Runnable {
 
     public void notifyProgressUpdate(DownloadProgress progress) {
         for (TaskObserver observer : observers) {
-            observer.onProgressUpdate(this, progress);
+            try {
+                observer.onProgressUpdate(this, progress);
+            } catch (RuntimeException e) {
+                // 单个观察者的异常不能改变文件结果或阻止其他观察者接收进度。
+                Logger.getLogger(BaseDownloadTask.class.getName()).log(Level.WARNING, "下载进度通知失败", e);
+            }
         }
     }
 

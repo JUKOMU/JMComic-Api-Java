@@ -697,7 +697,7 @@ public final class ApiParser {
         String contentHtml = getTextOrEmpty(node.get("content"));
         String content = extractCommentContent(contentHtml);
         String addTime = getTextOrEmpty(node.get("addtime"));
-        String photo = getTextOrEmpty(node.get("photo"));
+        String avatarUrl = parseCommentAvatarUrl(node);
         JmCommentExpInfo expInfo = parseCommentExpInfo(node.get("expinfo"));
         String aid = StringUtils.defaultIfBlank(getText(node, "AID", null), parentAid);
         String bid = StringUtils.defaultIfBlank(getText(node, "BID", null), parentBid);
@@ -709,9 +709,6 @@ public final class ApiParser {
         String parentCommentId = getTextOrEmpty(node.get("parent_CID"));
         boolean spoiler = "2".equals(getTextOrEmpty(node.get("spoiler")));
 
-        String avatarUrl = StringUtils.isNotBlank(photo)
-                ? JmConstants.PROTOCOL_HTTPS + randomImageDomain() + "/media/users/" + photo
-                : "";
         int likes = NumberUtils.toInt(getString(node, "likes"));
         int voteUp = getInt(node, "vote_up", 0);
         int voteDown = getInt(node, "vote_down", 0);
@@ -726,6 +723,16 @@ public final class ApiParser {
                 expInfo.raw(), expInfo, aid, bid, nid, ncid, name, likes, gender,
                 updateAt, parentCommentId, spoiler, replies, voteUp, voteDown
         );
+    }
+
+    /**
+     * 将论坛和小说评论中的头像文件名拼成完整地址，未提供头像时返回空字符串。
+     */
+    private static String parseCommentAvatarUrl(JsonObject node) {
+        String photo = getText(node, "photo", "");
+        return StringUtils.isNotBlank(photo)
+                ? JmConstants.PROTOCOL_HTTPS + randomImageDomain() + "/media/users/" + photo
+                : "";
     }
 
     /**
@@ -1115,7 +1122,7 @@ public final class ApiParser {
             String status = getText(node, "status", "");
             String username = getText(node, "username", "");
             String nickname = getText(node, "nickname", "");
-            String photo = getText(node, "photo", "");
+            String avatarUrl = parseCommentAvatarUrl(node);
             String gender = getText(node, "gender", "");
             String updateAt = getText(node, "update_at", "0");
             String pinning = getText(node, "pinning", "0");
@@ -1124,7 +1131,7 @@ public final class ApiParser {
 
             results.add(new JmNovelComment(
                     commentId, novelId, chapterId, userId, comment, addTime,
-                    likes, status, username, nickname, photo, gender,
+                    likes, status, username, nickname, avatarUrl, gender,
                     updateAt, pinning, contentHtml, spoiler
             ));
         }

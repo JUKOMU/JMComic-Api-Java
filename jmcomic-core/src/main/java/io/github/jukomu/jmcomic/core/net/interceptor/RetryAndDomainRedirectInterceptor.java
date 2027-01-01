@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -53,6 +55,8 @@ public final class RetryAndDomainRedirectInterceptor implements Interceptor {
     public Response intercept(@NotNull Chain chain) throws IOException {
         Request originalRequest = chain.request();
         final boolean isPlaceholder = isPlaceholderRequest(originalRequest);
+        // 尝试记录只属于当前请求，其他并发请求仍按各自的线路状态选线。
+        Set<String> attemptedDomains = new HashSet<>();
         IOException lastException = null;
         // MySQL 临时错误有独立的一次重试机会，不占用配置的普通重试次数。
         boolean transientMysqlRetryUsed = false;
@@ -62,12 +66,16 @@ public final class RetryAndDomainRedirectInterceptor implements Interceptor {
             Request requestToProceed;
 
             if (isPlaceholder) {
-                // 获取当前最佳域名
-                String bestDomain = domainManager.getBestDomain();
+                String bestDomain = domainManager.getBestDomain(attemptedDomains);
+                if (bestDomain == null && !attemptedDomains.isEmpty()) {
+                    // 所有候选均已尝试，剩余重试次数可用于下一轮。
+                    attemptedDomains.clear();
+                    bestDomain = domainManager.getBestDomain();
+                }
                 if (bestDomain == null) {
                     throw new IOException("No available domains to try. All domains have been marked as failed.", lastException);
                 }
-                // 如果是占位符请求，总是用最佳域名替换
+                attemptedDomains.add(bestDomain);
                 Request requestToProceed1 = replaceHost(originalRequest, bestDomain);
                 requestToProceed = addDomainHeaders(requestToProceed1, bestDomain);
             } else {

@@ -208,8 +208,11 @@ public class DownloaderSample {
         if (result.isAllSuccess()) {
             System.out.println("  ✅ 完成，共 " + result.getSuccessfulFiles().size() + " 张图片");
         } else {
-            System.out.println("  ⚠️ 部分失败：成功 " + result.getSuccessfulFiles().size()
-                    + "，失败 " + result.getFailedTasks().size());
+            System.out.println("  ⚠️ 成功图片 " + result.getSuccessfulFiles().size()
+                    + "，失败图片 " + result.getFailedTasks().size()
+                    + "，详情获取失败的章节 " + result.getFailedPhotos().size());
+            result.getFailedPhotos().forEach((meta, error) ->
+                    System.err.println("    ✗ 章节 " + meta.getId() + ": " + error.getMessage()));
             result.getFailedTasks().forEach((image, error) ->
                     System.err.println("    ✗ " + image.getTag() + ": " + error.getMessage()));
         }

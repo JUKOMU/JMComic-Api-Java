@@ -49,8 +49,10 @@ import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -358,8 +360,16 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
 
     @Override
     public byte[] fetchImageBytes(JmImage image) {
+        byte[] content = requestImage(HttpUrl.get(image.getDownloadUrl()));
+        return JmImageTool.decryptImage(content, image);
+    }
+
+    /**
+     * 按图片下载超时读取响应体，保留原始图片数据。
+     */
+    private byte[] requestImage(HttpUrl url) {
         Request request = new Request.Builder()
-                .url(image.getDownloadUrl())
+                .url(url)
                 .get()
                 .build();
 
@@ -376,13 +386,7 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
         try (Response response = imageClient.newCall(request).execute()) {
             JmResponse jmResponse = new JmResponse(response);
             jmResponse.requireSuccess();
-            byte[] content = jmResponse.getContent();
-            // 如果是.gif，不进行解密（GIF 图片未经过禁漫加密）
-            if (image.isGif()) {
-                return content;
-            }
-            // 对图片进行解密（禁漫图片使用异或/位移等算法加密）
-            return JmImageTool.decryptImage(content, image);
+            return jmResponse.getContent();
         } catch (ResponseException e) {
             throw new ResponseException("Failed to fetch image: " + e.getMessage(), e);
         } catch (IOException e) {
@@ -537,25 +541,41 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
 
     @Override
     public void downloadImage(String imageUrl, Path path) throws IOException {
-        JmImage jmImage = new JmImage("", "", "", imageUrl, "", 0);
-        downloadImage(jmImage, path);
+        HttpUrl url = HttpUrl.get(imageUrl);
+        String filename = url.pathSegments().get(url.pathSize() - 1);
+        saveImage(filename, path, () -> requestImage(url), JmImageTool::requireImageData);
     }
 
     @Override
     public void downloadImage(JmImage image, Path path) throws IOException {
-        logger.info("开始下载图片: {}", image.getFilename());
+        saveImage(image, path);
+    }
+
+    private long saveImage(JmImage image, Path path) throws IOException {
+        return saveImage(image.getFilename(), path, () -> requestImage(HttpUrl.get(image.getDownloadUrl())),
+                data -> JmImageTool.decryptImage(data, image));
+    }
+
+    /**
+     * 确定目标文件后再请求图片，已有的非空文件直接跳过，零字节文件重新下载。
+     *
+     * @return 本次成功保存的图片在重组前的字节数，跳过时为 0
+     */
+    private long saveImage(String filename, Path path, Supplier<byte[]> fetch,
+                           Function<byte[], byte[]> process) throws IOException {
         if (Files.isDirectory(path)) {
-            // 路径为目录则拼接文件名（净化非法字符）
-            path = path.resolve(FileUtils.sanitizeFilename(image.filename()));
+            if (StringUtils.isBlank(filename)) {
+                throw new IllegalArgumentException("An image filename is required when saving to a directory.");
+            }
+            path = path.resolve(FileUtils.sanitizeFilename(filename));
         }
         // 对路径的最后一级（文件名）统一净化，防止非法字符写入文件系统
         Path parent = path.getParent();
         String safeFilename = FileUtils.sanitizeFilename(path.getFileName().toString());
         path = parent != null ? parent.resolve(safeFilename) : Path.of(safeFilename);
 
-        // 检查文件是否已存在，避免重复下载
-        if (Files.exists(path)) {
-            logger.info("图片 {} 已存在，跳过下载", image.getFilename());
+        if (Files.isRegularFile(path) && Files.size(path) > 0) {
+            logger.info("图片 {} 已存在，跳过下载", safeFilename);
             // 尝试清理可能残留的 .tmp 文件（如上次下载在 move 前中断）
             Path staleTmp = path.resolveSibling(path.getFileName() + ".tmp");
             if (Files.exists(staleTmp)) {
@@ -565,9 +585,11 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
                     // 删不掉就算了
                 }
             }
-            return;
+            return 0;
         }
-        byte[] imageBytes = fetchImageBytes(image);
+        logger.info("开始下载图片: {}", safeFilename);
+        byte[] content = fetch.get();
+        byte[] imageBytes = process.apply(content);
         // 确保路径存在
         if (path.getParent() != null) {
             Files.createDirectories(path.getParent());
@@ -583,7 +605,8 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
         } catch (AtomicMoveNotSupportedException e) {
             Files.move(tmpPath, path, StandardCopyOption.REPLACE_EXISTING);
         }
-        logger.info("图片 {} 下载完成", image.getFilename());
+        logger.info("图片 {} 下载完成", safeFilename);
+        return content.length;
     }
 
     @Override
@@ -629,101 +652,18 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
      */
     private DownloadResult downloadPhotoInternal(JmPhoto photo, Path path, ExecutorService executor,
                                                  Consumer<DownloadProgress> callback) {
-        logger.info("开始下载章节: {}", photo.getTitle());
-        List<CompletableFuture<Path>> futures = new ArrayList<>();
-        ConcurrentHashMap<JmImage, Exception> failedTasks = new ConcurrentHashMap<>();
-        AtomicInteger completedImages = new AtomicInteger(0);
-        AtomicInteger failedImages = new AtomicInteger(0);
-        int totalImages = photo.images().size();
-
         Objects.requireNonNull(path, "Photo path generator returned null for photo " + photo.id());
-
-        // 尝试从缓存获取 albumTitle（downloadPhoto 调用前 album 大概率已被缓存）
-        String albumTitle = resolveAlbumTitle(photo.getAlbumId());
-
-        // 一次性提交所有图片任务，由线程池自身控制并发
-        for (JmImage image : photo.images()) {
-            CompletableFuture<Path> future = CompletableFuture.supplyAsync(() -> {
-                try {
-                    Path destination = path.resolve(FileUtils.sanitizeFilename(image.filename()));
-                    downloadImage(image, destination);
-                    if (callback != null) {
-                        int completed = completedImages.incrementAndGet();
-                        callback.accept(new DownloadProgress(
-                                photo.getAlbumId(), albumTitle, photo.id(), photo.getTitle(),
-                                completed, failedImages.get(), totalImages, 0, 0, 0, false, 0, String.valueOf(System.currentTimeMillis())
-                        ));
-                    }
-                    return destination;
-                } catch (Exception e) {
-                    failedTasks.put(image, e);
-                    failedImages.incrementAndGet();
-                    throw new CompletionException(e);
-                }
-            }, executor);
-            futures.add(future);
-        }
-
-        try {
-            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-        } catch (CompletionException e) {
-            logger.warn("下载章节 '{}' 时部分图片下载失败。", photo.getTitle());
-        }
-
-        // 从所有 Future 中筛选出成功完成的任务路径
-        List<Path> successfulFiles = Collections.synchronizedList(new ArrayList<>());
-        for (CompletableFuture<Path> future : futures) {
-            if (!future.isCompletedExceptionally()) {
-                successfulFiles.add(future.join());
-            }
-        }
-
-        DownloadResult downloadResult = new DownloadResult(successfulFiles, failedTasks);
-        logger.info("章节 {} 下载完成. 成功: {}, 失败: {}", photo.getTitle(), downloadResult.getSuccessfulFiles().size(), downloadResult.getFailedTasks().size());
-        return downloadResult;
+        DownloadBatch batch = new DownloadBatch(null, executor, callback);
+        batch.submit(photo, image -> path.resolve(FileUtils.sanitizeFilename(image.filename())));
+        return batch.awaitResult();
     }
 
     @Override
     public DownloadResult downloadPhoto(JmPhoto photo, IDownloadPathGenerator pathGenerator, ExecutorService executor) {
-        logger.info("开始下载章节: {}", photo.getTitle());
-        List<CompletableFuture<Path>> futures = new ArrayList<>();
-        ConcurrentHashMap<JmImage, Exception> failedTasks = new ConcurrentHashMap<>();
-
-        // 尝试从缓存获取 albumTitle（downloadPhoto 调用前 album 大概率已被缓存）
-        JmAlbum cachedJmAlbum = getCachedJmAlbum(photo.getAlbumId());
-
-        // 一次性提交所有图片任务，由线程池自身控制并发
-        for (JmImage image : photo.images()) {
-            CompletableFuture<Path> future = CompletableFuture.supplyAsync(() -> {
-                try {
-                    Path destination = pathGenerator.generatePath(cachedJmAlbum, photo, image);
-                    downloadImage(image, destination);
-                    return destination;
-                } catch (Exception e) {
-                    failedTasks.put(image, e);
-                    throw new CompletionException(e);
-                }
-            }, executor);
-            futures.add(future);
-        }
-
-        try {
-            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-        } catch (CompletionException e) {
-            logger.warn("下载章节 '{}' 时部分图片下载失败。", photo.getTitle());
-        }
-
-        // 从所有 Future 中筛选出成功完成的任务路径
-        List<Path> successfulFiles = Collections.synchronizedList(new ArrayList<>());
-        for (CompletableFuture<Path> future : futures) {
-            if (!future.isCompletedExceptionally()) {
-                successfulFiles.add(future.join());
-            }
-        }
-
-        DownloadResult downloadResult = new DownloadResult(successfulFiles, failedTasks);
-        logger.info("章节 {} 下载完成. 成功: {}, 失败: {}", photo.getTitle(), downloadResult.getSuccessfulFiles().size(), downloadResult.getFailedTasks().size());
-        return downloadResult;
+        JmAlbum cachedAlbum = getCachedJmAlbum(photo.getAlbumId());
+        DownloadBatch batch = new DownloadBatch(null, executor, null);
+        batch.submit(photo, image -> pathGenerator.generatePath(cachedAlbum, photo, image));
+        return batch.awaitResult();
     }
 
     @Override
@@ -752,215 +692,187 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
     }
 
     /**
-     * 本子下载的内部实现，支持进度回调。
-     * <p>
-     * 用 CompletionService 并发拉章节详情，谁先完成就先把它的图片提交到线程池，
-     * 边拉边下，最大化并发效率。
-     * </p>
-     *
-     * @param album    本子对象
-     * @param path     下载根目录
-     * @param executor 线程池
-     * @param callback 进度回调，可为 null
+     * 并发获取章节详情，按完成顺序提交图片，不在下载线程池内阻塞等待子任务。
      */
     private DownloadResult downloadAlbumInternal(JmAlbum album, Path path, ExecutorService executor,
                                                  Consumer<DownloadProgress> callback) {
-        logger.info("开始下载本子: {}", album.getTitle());
         Objects.requireNonNull(path, "Album path generator returned null for album: " + album.id());
-        int totalPhotos = album.photoMetas().size();
-
-        // 并发拉取所有章节详情
-        List<JmPhotoMeta> photoMetas = album.photoMetas();
-        ExecutorCompletionService<JmPhoto> completionService = new ExecutorCompletionService<>(executor);
-        ConcurrentHashMap<Future<JmPhoto>, String> futureToPhotoId = new ConcurrentHashMap<>();
-        for (JmPhotoMeta photoMeta : photoMetas) {
-            String id = photoMeta.id();
-            Future<JmPhoto> future = completionService.submit(() -> getPhoto(id));
-            futureToPhotoId.put(future, id);
-        }
-
-        // 构建 photoMeta 查找表，用于失败日志
-        Map<String, JmPhotoMeta> photoMetaMap = new HashMap<>();
-        for (JmPhotoMeta meta : photoMetas) {
-            photoMetaMap.put(meta.id(), meta);
-        }
-
-        // 谁先完成先处理谁 —— 边拉章节边提交图片任务
-        ConcurrentHashMap<JmImage, Exception> allFailedTasks = new ConcurrentHashMap<>();
-        List<CompletableFuture<Path>> imageFutures = new ArrayList<>();
-        AtomicInteger totalImages = new AtomicInteger(0);
-        AtomicInteger completedImages = new AtomicInteger(0);
-        AtomicInteger failedImages = new AtomicInteger(0);
-        AtomicInteger completedPhotosCount = new AtomicInteger(0);
-        AtomicInteger failedPhotosCount = new AtomicInteger(0);
-
-        for (int i = 0; i < totalPhotos; i++) {
-            // completionService.take() 阻塞等待任意一个章节获取完成
-            Future<JmPhoto> future;
-            try {
-                future = completionService.take();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-
-            String photoId = futureToPhotoId.get(future);
-            JmPhoto fullPhoto;
-            try {
-                fullPhoto = future.get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (ExecutionException e) {
-                JmPhotoMeta failedMeta = photoMetaMap.get(photoId);
-                logger.error("下载章节 '{}' (ID: {}) 失败: {}",
-                        failedMeta != null ? failedMeta.getTitle() : "?",
-                        photoId,
-                        e.getCause() != null ? e.getCause().getMessage() : e.getMessage());
-                continue;
-            }
-
-            // 该章节获取成功，立即提交其图片任务
-            // 如果本子只有单个章节，不额外创建子目录
-            Path photoPath = fullPhoto.isSingleAlbum()
-                    ? path
-                    : path.resolve(new DefaultPhotoPathGenerator().generatePath(fullPhoto));
-            int photoTotal = fullPhoto.images().size();
-            int currentTotal = totalImages.addAndGet(photoTotal);
-            AtomicInteger photoCompleted = new AtomicInteger(0);
-
-            for (JmImage image : fullPhoto.images()) {
-                CompletableFuture<Path> imgFuture = CompletableFuture.supplyAsync(() -> {
-                    try {
-                        Path destination = photoPath.resolve(FileUtils.sanitizeFilename(image.filename()));
-                        downloadImage(image, destination);
-                        if (callback != null) {
-                            int completed = completedImages.incrementAndGet();
-                            int pc = photoCompleted.incrementAndGet();
-                            if (pc == photoTotal) {
-                                completedPhotosCount.incrementAndGet();
-                            }
-                            int currentCompletedPhotos = completedPhotosCount.get();
-                            callback.accept(new DownloadProgress(
-                                    album.id(), album.getTitle(), fullPhoto.id(), fullPhoto.getTitle(),
-                                    completed, failedImages.get(), currentTotal, currentCompletedPhotos, failedPhotosCount.get(), totalPhotos, true, 0, String.valueOf(System.currentTimeMillis())
-                            ));
-                        }
-                        return destination;
-                    } catch (Exception e) {
-                        allFailedTasks.put(image, e);
-                        failedImages.incrementAndGet();
-                        if (photoCompleted.get() == 0) {
-                            failedPhotosCount.incrementAndGet();
-                        }
-                        throw new CompletionException(e);
-                    }
-                }, executor);
-                imageFutures.add(imgFuture);
-            }
-        }
-
-        // 等所有图片下完
-        try {
-            CompletableFuture.allOf(imageFutures.toArray(new CompletableFuture[0])).join();
-        } catch (CompletionException e) {
-            logger.warn("下载本子 '{}' 时部分图片下载失败。", album.getTitle());
-        }
-
-        List<Path> allSuccessfulFiles = imageFutures.stream()
-                .filter(f -> !f.isCompletedExceptionally())
-                .map(CompletableFuture::join)
-                .collect(Collectors.toList());
-
-        DownloadResult downloadResult = new DownloadResult(allSuccessfulFiles, allFailedTasks);
-        logger.info("本子 {} 下载完成. 成功图片数: {}, 失败图片数: {}",
-                album.getTitle(), downloadResult.getSuccessfulFiles().size(), downloadResult.getFailedTasks().size());
-        return downloadResult;
+        DownloadBatch batch = new DownloadBatch(album, executor, callback);
+        forEachPhoto(album, executor, photo -> {
+            Path directory = photo.isSingleAlbum() ? path : path.resolve(new DefaultPhotoPathGenerator().generatePath(photo));
+            batch.submit(photo, image -> directory.resolve(FileUtils.sanitizeFilename(image.filename())));
+        }, batch::photoFailed);
+        return batch.awaitResult();
     }
 
     @Override
     public DownloadResult downloadAlbum(JmAlbum album, IDownloadPathGenerator pathGenerator, ExecutorService executor) {
-        logger.info("开始下载本子: {}", album.getTitle());
-        int totalPhotos = album.photoMetas().size();
+        DownloadBatch batch = new DownloadBatch(album, executor, null);
+        forEachPhoto(album, executor, photo ->
+                batch.submit(photo, image -> pathGenerator.generatePath(album, photo, image)), batch::photoFailed);
+        return batch.awaitResult();
+    }
 
-        // 并发拉取所有章节详情
-        List<JmPhotoMeta> photoMetas = album.photoMetas();
-        ExecutorCompletionService<JmPhoto> completionService = new ExecutorCompletionService<>(executor);
-        ConcurrentHashMap<Future<JmPhoto>, String> futureToPhotoId = new ConcurrentHashMap<>();
-        for (JmPhotoMeta photoMeta : photoMetas) {
-            String id = photoMeta.id();
-            Future<JmPhoto> future = completionService.submit(() -> getPhoto(id));
-            futureToPhotoId.put(future, id);
+    /**
+     * 普通、链式和任务下载共用章节获取逻辑。中断时保留已经提交的图片，
+     * 对尚未交付的章节逐一记录中断原因，避免把不完整的目录报告为全部成功。
+     */
+    private void forEachPhoto(JmAlbum album, ExecutorService executor, Consumer<JmPhoto> onPhoto,
+                              BiConsumer<JmPhotoMeta, Exception> onFailure) {
+        ExecutorCompletionService<JmPhoto> service = new ExecutorCompletionService<>(executor);
+        Map<Future<JmPhoto>, JmPhotoMeta> pending = new LinkedHashMap<>();
+        for (JmPhotoMeta meta : album.photoMetas()) {
+            pending.put(service.submit(() -> getPhoto(meta.id())), meta);
         }
 
-        // 构建 photoMeta 查找表，用于失败日志
-        Map<String, JmPhotoMeta> photoMetaMap = new HashMap<>();
-        for (JmPhotoMeta meta : photoMetas) {
-            photoMetaMap.put(meta.id(), meta);
-        }
-
-        // 谁先完成先处理谁 —— 边拉章节边提交图片任务
-        ConcurrentHashMap<JmImage, Exception> allFailedTasks = new ConcurrentHashMap<>();
-        List<CompletableFuture<Path>> imageFutures = new ArrayList<>();
-
-        for (int i = 0; i < totalPhotos; i++) {
-            // completionService.take() 阻塞等待任意一个章节获取完成
-            Future<JmPhoto> future;
-            try {
-                future = completionService.take();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-
-            String photoId = futureToPhotoId.get(future);
-            JmPhoto fullPhoto;
-            try {
-                fullPhoto = future.get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (ExecutionException e) {
-                JmPhotoMeta failedMeta = photoMetaMap.get(photoId);
-                logger.error("下载章节 '{}' (ID: {}) 失败: {}",
-                        failedMeta != null ? failedMeta.getTitle() : "?",
-                        photoId,
-                        e.getCause() != null ? e.getCause().getMessage() : e.getMessage());
-                continue;
-            }
-
-            // 该章节获取成功，立即提交其图片任务
-            for (JmImage image : fullPhoto.images()) {
-                CompletableFuture<Path> imgFuture = CompletableFuture.supplyAsync(() -> {
-                    try {
-                        Path destination = pathGenerator.generatePath(album, fullPhoto, image);
-                        downloadImage(image, destination);
-                        return destination;
-                    } catch (Exception e) {
-                        allFailedTasks.put(image, e);
-                        throw new CompletionException(e);
-                    }
-                }, executor);
-                imageFutures.add(imgFuture);
-            }
-        }
-
-        // 等所有图片下完
         try {
-            CompletableFuture.allOf(imageFutures.toArray(new CompletableFuture[0])).join();
-        } catch (CompletionException e) {
-            logger.warn("下载本子 '{}' 时部分图片下载失败。", album.getTitle());
+            while (!pending.isEmpty()) {
+                Future<JmPhoto> future = service.take();
+                JmPhotoMeta meta = pending.get(future);
+                JmPhoto photo;
+                try {
+                    photo = future.get();
+                } catch (ExecutionException e) {
+                    if (e.getCause() instanceof Error error) {
+                        throw error;
+                    }
+                    Exception cause = e.getCause() instanceof Exception ex ? ex : e;
+                    logger.warn("获取章节详情失败，章节 ID: {}", meta.id(), cause);
+                    onFailure.accept(meta, cause);
+                    pending.remove(future);
+                    continue;
+                }
+                pending.remove(future);
+                onPhoto.accept(photo);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            pending.forEach((future, meta) -> {
+                future.cancel(true);
+                onFailure.accept(meta, e);
+            });
+        }
+    }
+
+    /**
+     * 一次批量下载的结果和进度。图片并行下载，进度按处理完成的顺序串行发布。
+     */
+    private final class DownloadBatch {
+        private final JmAlbum album;
+        private final ExecutorService executor;
+        private final Consumer<DownloadProgress> callback;
+        private final List<CompletableFuture<Path>> futures = new ArrayList<>();
+        private final Map<JmImage, Exception> failedImages = new ConcurrentHashMap<>();
+        private final Map<JmPhotoMeta, Exception> failedPhotos = new LinkedHashMap<>();
+        private int totalImages;
+        private int completedImages;
+        private int failedImageCount;
+        private int completedPhotos;
+        private int failedPhotoCount;
+        private long downloadedBytes;
+
+        private DownloadBatch(JmAlbum album, ExecutorService executor, Consumer<DownloadProgress> callback) {
+            this.album = album;
+            this.executor = executor;
+            this.callback = callback;
         }
 
-        List<Path> allSuccessfulFiles = imageFutures.stream()
-                .filter(f -> !f.isCompletedExceptionally())
-                .map(CompletableFuture::join)
-                .collect(Collectors.toList());
+        private synchronized void photoFailed(JmPhotoMeta meta, Exception cause) {
+            failedPhotos.put(meta, cause);
+            failedPhotoCount++;
+            publish(meta.id(), meta.title(), album.id(), album.title());
+        }
 
-        DownloadResult downloadResult = new DownloadResult(allSuccessfulFiles, allFailedTasks);
-        logger.info("本子 {} 下载完成. 成功图片数: {}, 失败图片数: {}",
-                album.getTitle(), downloadResult.getSuccessfulFiles().size(), downloadResult.getFailedTasks().size());
-        return downloadResult;
+        private void submit(JmPhoto photo, Function<JmImage, Path> destination) {
+            String albumId = album == null ? photo.albumId() : album.id();
+            String albumTitle = album == null ? resolveAlbumTitle(albumId) : album.title();
+            int count = photo.images().size();
+            synchronized (this) {
+                totalImages += count;
+                if (count == 0 && album != null) {
+                    // 详情已取得但无需下载图片，仍要结算该章节。
+                    completedPhotos++;
+                    publish(photo.id(), photo.title(), albumId, albumTitle);
+                }
+            }
+
+            PhotoProgress progress = new PhotoProgress();
+            for (JmImage image : photo.images()) {
+                futures.add(CompletableFuture.supplyAsync(() -> {
+                    Path file;
+                    long bytes;
+                    try {
+                        file = destination.apply(image);
+                        bytes = saveImage(image, file);
+                    } catch (IOException | RuntimeException e) {
+                        failedImages.put(image, e);
+                        file = null;
+                        bytes = 0;
+                    }
+
+                    if (callback != null) {
+                        imageFinished(photo, albumTitle, progress, file != null, bytes);
+                    }
+                    return file;
+                }, executor));
+            }
+        }
+
+        /**
+         * 章节只在最后一张图片结束时结算一次，部分成功及跳过均计入已完成。
+         */
+        private synchronized void imageFinished(JmPhoto photo, String albumTitle, PhotoProgress progress,
+                                                boolean success, long bytes) {
+            if (success) {
+                completedImages++;
+                downloadedBytes += bytes;
+                progress.hasSuccess = true;
+            } else {
+                failedImageCount++;
+            }
+            if (++progress.finished == photo.images().size() && album != null) {
+                if (progress.hasSuccess) {
+                    completedPhotos++;
+                } else {
+                    failedPhotoCount++;
+                }
+            }
+            publish(photo.id(), photo.title(), album == null ? photo.albumId() : album.id(), albumTitle);
+        }
+
+        /**
+         * 在同一批次的进度锁内生成完整快照，回调异常不改变已经确定的下载结果。
+         */
+        private void publish(String photoId, String photoTitle, String albumId, String albumTitle) {
+            if (callback == null) {
+                return;
+            }
+            DownloadProgress snapshot = new DownloadProgress(albumId, albumTitle, photoId, photoTitle,
+                    completedImages, failedImageCount, totalImages, completedPhotos,
+                    failedPhotoCount, album == null ? 0 : album.photoMetas().size(),
+                    album != null, downloadedBytes, String.valueOf(System.currentTimeMillis()));
+            try {
+                callback.accept(snapshot);
+            } catch (RuntimeException e) {
+                logger.warn("下载进度回调失败，章节 ID: {}", photoId, e);
+            }
+        }
+
+        private DownloadResult awaitResult() {
+            List<Path> files = futures.stream().map(CompletableFuture::join)
+                    .filter(Objects::nonNull).collect(Collectors.toList());
+            logger.info("下载完成，成功图片 {} 张，失败图片 {} 张，详情获取失败 {} 章",
+                    files.size(), failedImages.size(), failedPhotos.size());
+            return new DownloadResult(files, failedImages, failedPhotos);
+        }
+    }
+
+    /**
+     * 同一章节的所有图片共用，读写由所属下载批次同步。
+     */
+    private static final class PhotoProgress {
+        private int finished;
+        private boolean hasSuccess;
     }
 
     // == DownloadRequest 入口 ==
@@ -981,11 +893,13 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
     @Override
     public DownloadRequest download(JmPhoto photo) {
         return new DownloadRequest(photo, req -> {
-            JmAlbum parentAlbum = getAlbum(photo.getAlbumId());
-            Path albumPath = new DefaultAlbumPathGenerator().generatePath(parentAlbum);
-            Path photoPath = req.getPath() != null
-                    ? req.getPath()
-                    : albumPath.resolve(new DefaultPhotoPathGenerator().generatePath(photo));
+            Path photoPath = req.getPath();
+            if (photoPath == null) {
+                // 只有默认目录需要本子的作者和标题。
+                JmAlbum parentAlbum = getAlbum(photo.getAlbumId());
+                Path albumPath = new DefaultAlbumPathGenerator().generatePath(parentAlbum);
+                photoPath = albumPath.resolve(new DefaultPhotoPathGenerator().generatePath(photo));
+            }
             ExecutorService exec = req.getExecutorService() != null
                     ? req.getExecutorService()
                     : this.internalExecutor;
@@ -996,64 +910,35 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
     @Override
     public BaseDownloadTask createDownloadTask(JmAlbum album, Path path) {
         AlbumDownloadTask albumDownloadTask = new AlbumDownloadTask(album, downloadManager);
-        path = path.resolve(album.getId());
-        int totalPhotos = album.photoMetas().size();
-        // 辅助线程池
+        Path albumPath = path.resolve(album.getId());
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            // 并发拉取所有章节详情
-            List<JmPhotoMeta> photoMetas = album.photoMetas();
-            ExecutorCompletionService<JmPhoto> completionService = new ExecutorCompletionService<>(executor);
-            ConcurrentHashMap<Future<JmPhoto>, String> futureToPhotoId = new ConcurrentHashMap<>();
-            for (JmPhotoMeta photoMeta : photoMetas) {
-                String id = photoMeta.id();
-                Future<JmPhoto> future = completionService.submit(() -> getPhoto(id));
-                futureToPhotoId.put(future, id);
-            }
-
             List<BaseDownloadTask> childTasks = new ArrayList<>();
-            for (int i = 0; i < totalPhotos; i++) {
-                // completionService.take() 阻塞等待任意一个章节获取完成
-                Future<JmPhoto> future;
-                try {
-                    future = completionService.take();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-
-                JmPhoto fullPhoto;
-                try {
-                    fullPhoto = future.get();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                } catch (ExecutionException e) {
-                    String photoId = futureToPhotoId.get(future);
-                    for (JmPhotoMeta photoMeta : photoMetas) {
-                        if (photoId.equals(photoMeta.getId())) {
-                            JmPhoto jmPhoto = new JmPhoto(photoId, photoMeta.getTitle(), album.getId(), null, photoMeta.getSortOrder(), null, null, null, photoMetas.size() == 1);
-                            PhotoDownloadTask photoDownloadTask = new PhotoDownloadTask(jmPhoto, downloadManager);
-                            photoDownloadTask.setType(TaskType.PHOTO);
-                            photoDownloadTask.transitState(TaskState.PENDING, TaskState.FAILED);
-                            photoDownloadTask.recordEndTimestamp();
-                            photoDownloadTask.setParentTask(albumDownloadTask);
-                            photoDownloadTask.addObserver(albumDownloadTask);
-                            childTasks.add(photoDownloadTask);
-                            photoDownloadTask.notifyStateChanged(TaskState.FAILED);
-                            break;
-                        }
-                    }
-                    continue;
-                }
-
-                BaseDownloadTask task = createDownloadTask(fullPhoto, path);
+            forEachPhoto(album, executor, photo -> {
+                BaseDownloadTask task = createDownloadTask(photo, albumPath);
                 task.setParentTask(albumDownloadTask);
                 task.addObserver(albumDownloadTask);
                 childTasks.add(task);
-            }
+            }, (meta, cause) -> {
+                // 详情获取失败也保留原章节信息和异常，不创建图片子任务。
+                JmPhoto photo = new JmPhoto(meta.id(), meta.title(), album.id(), "", meta.sortOrder(),
+                        "", List.of(), List.of(), album.photoMetas().size() == 1);
+                PhotoDownloadTask task = new PhotoDownloadTask(photo, downloadManager);
+                task.setType(TaskType.PHOTO);
+                task.addFailedPhoto(meta, cause);
+                task.transitState(TaskState.PENDING, TaskState.FAILED);
+                task.recordEndTimestamp();
+                task.setParentTask(albumDownloadTask);
+                task.addObserver(albumDownloadTask);
+                childTasks.add(task);
+            });
             albumDownloadTask.setChildTasks(childTasks);
             albumDownloadTask.setType(TaskType.ALBUM);
+            for (BaseDownloadTask task : childTasks) {
+                if (task.isState(TaskState.FAILED)) {
+                    task.notifyStateChanged(TaskState.FAILED);
+                }
+            }
             return albumDownloadTask;
         } finally {
             executor.shutdown();
@@ -1066,7 +951,6 @@ public abstract class AbstractJmClient implements JmClient, JmDownloadClient {
                 Thread.currentThread().interrupt();
             }
         }
-
     }
 
     @Override

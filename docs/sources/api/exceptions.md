@@ -22,7 +22,7 @@ RuntimeException
 |------|----------|
 | `JmComicException` | 通用 JM 相关异常基类 |
 | `JmClientInitializationException` | 客户端初始化失败或初始化期间关闭；原始异常可通过 `getCause()` 获取 |
-| `NetworkException` | 网络连接失败、超时等 |
+| `NetworkException` | 网络连接失败、超时或读取响应体时发生 I/O 错误 |
 | `ResponseException` | 服务端返回非预期状态码 |
 | `ParseResponseException` | JSON/HTML 解析失败 |
 | `ResourceNotFoundException` | 请求的资源 ID 不存在 |

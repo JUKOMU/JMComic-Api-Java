@@ -48,6 +48,8 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
     if (result.isAllSuccess()) {
         System.out.println("下载完成! 共 " + result.getSuccessfulFiles().size() + " 张");
     } else {
+        result.getFailedPhotos().forEach((meta, err) ->
+                System.err.println("章节详情获取失败: " + meta.getId() + " - " + err.getMessage()));
         result.getFailedTasks().forEach((img, err) ->
                 System.err.println("失败: " + img.getTag() + " - " + err.getMessage()));
     }

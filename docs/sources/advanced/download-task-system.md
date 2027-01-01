@@ -52,8 +52,9 @@ task.addObserver(new TaskObserver() {
 
     @Override
     public void onFinished(BaseDownloadTask task, DownloadResult result) {
-        System.out.println("完成! 成功: " + result.getSuccessfulFiles().size()
-                + ", 失败: " + result.getFailedTasks().size());
+        System.out.println("成功图片: " + result.getSuccessfulFiles().size()
+                + ", 失败图片: " + result.getFailedTasks().size()
+                + ", 详情获取失败的章节: " + result.getFailedPhotos().size());
     }
 
     @Override
@@ -93,15 +94,15 @@ PENDING → QUEUED → RUNNING → COMPLETED / FAILED / COMPLETED_WITH_ERRORS
 | 状态 | 可否转化 | 说明 |
 |------|----------|------|
 | `PENDING` | → QUEUED / CANCELLED / SKIPPED / FAILED | 初始状态 |
-| `QUEUED` | → RUNNING / PAUSED / CANCELLING / CANCELLED | 已入队 |
+| `QUEUED` | → RUNNING / PAUSED / CANCELLING / CANCELLED / SKIPPED / FAILED | 已入队，执行器拒绝提交时转为 FAILED |
 | `RUNNING` | → PAUSED / CANCELLING / 终态 | 执行中 |
 | `PAUSED` | → QUEUED / CANCELLING / CANCELLED | 暂停中 |
-| `CANCELLING` | → CANCELLED | 取消中 |
-| `CANCELLED` | 终态 | 已取消 |
+| `CANCELLING` | → CANCELLED | 取消中，父任务等待所有子任务结束 |
+| `CANCELLED` | 终态 | 已取消，保留已完成的文件，`isAllSuccess()` 返回 `false` |
 | `COMPLETED` | 终态 | 全部成功 |
 | `COMPLETED_WITH_ERRORS` | 终态 | 部分成功 |
 | `FAILED` | 终态 | 全部失败 |
-| `SKIPPED` | 终态 | 跳过（文件已存在） |
+| `SKIPPED` | 终态 | 跳过（文件已存在且非空） |
 
 可通过 `TaskState.isTerminal()` 判断是否终态，`isActive()` 判断是否占用下载资源。
 
@@ -131,6 +132,8 @@ for (Path file : result.getSuccessfulFiles()) {
     System.out.println("成功: " + file);
 }
 
+result.getFailedPhotos().forEach((meta, error) ->
+        System.err.println("章节详情获取失败: " + meta.getId() + " - " + error.getMessage()));
 result.getFailedTasks().forEach((image, error) ->
         System.err.println("失败: " + image.getTag() + " - " + error.getMessage()));
 ```

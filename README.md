@@ -211,6 +211,8 @@ public class QuickStart {
             if (result.isAllSuccess()) {
                 System.out.println("下载完成! 共 " + result.getSuccessfulFiles().size() + " 张");
             } else {
+                result.getFailedPhotos().forEach((meta, err) ->
+                        System.err.println("章节详情获取失败: " + meta.getId() + " - " + err.getMessage()));
                 result.getFailedTasks().forEach((img, err) ->
                         System.err.println("失败: " + img.getTag() + " - " + err.getMessage()));
             }
@@ -261,7 +263,7 @@ JmConfiguration config = new JmConfiguration.Builder()
         .downloadThreadPoolSize(12)             // 下载线程池大小
         .cacheSize(100 * 1024 * 1024)           // 缓存大小 (Byte)
         .closeTimeoutMs(30_000)                 // 关闭超时 (ms)
-        .domainProbeIntervalMs(600_000)         // 域名探活间隔 (ms)
+        .domainProbeIntervalMs(600_000)         // 域名复探间隔 (ms)，0 关闭后台复探
         .domainProbeTimeoutMs(3000)             // 域名探活超时 (ms)
         .build();
 ```

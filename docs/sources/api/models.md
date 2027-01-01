@@ -110,7 +110,7 @@
 
 | 类 | 说明 |
 |----|------|
-| `DownloadResult` | 下载结果（成功/失败文件统计） |
+| `DownloadResult` | 下载结果（成功文件、失败图片、详情获取失败的章节） |
 | `DownloadProgress` | 下载进度（图片/章节计数、字节数、时间戳） |
 | `DownloadRequest` | 链式下载请求对象 |
 
