@@ -60,7 +60,7 @@ public interface JmNovelClient {
     void toggleNovelLike(String novelId);
 
     /**
-     * 发表小说或章节评论，仅移动端支持。
+     * 发表小说或章节评论。
      *
      * @param novelId     小说ID
      * @param commentText 评论内容
@@ -70,7 +70,7 @@ public interface JmNovelClient {
     JmComment postNovelComment(String novelId, String commentText, String chapterId);
 
     /**
-     * 回复小说或章节评论，仅移动端支持。
+     * 回复小说或章节评论。
      *
      * @param novelId         小说ID
      * @param commentText     评论内容
@@ -81,7 +81,7 @@ public interface JmNovelClient {
     JmComment replyToNovelComment(String novelId, String commentText, String parentCommentId, String chapterId);
 
     /**
-     * 收藏或取消收藏小说，仅移动端支持。
+     * 收藏或取消收藏小说。
      *
      * @param novelId 小说ID
      */
@@ -96,7 +96,7 @@ public interface JmNovelClient {
     JmNovelFavoritePage getNovelFavorites(FavoriteQuery query);
 
     /**
-     * 新建、重命名或删除小说收藏夹，或将小说移入指定收藏夹，仅移动端支持。
+     * 新建、重命名或删除小说收藏夹，或将已收藏的小说移入指定收藏夹。
      *
      * @param type       操作类型
      * @param folderId   文件夹ID

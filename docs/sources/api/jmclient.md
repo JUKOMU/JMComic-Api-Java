@@ -42,7 +42,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `login(String, String)` | `JmUserInfo` | 登录，网页端返回的用户信息仅填充用户名 |
 | `logout()` | `void` | 登出 |
 | `getUserProfile(String uid)` | `JmUserProfile` | 获取当前用户资料，网页端忽略 `uid` |
-| `editUserProfile(String uid, Map)` | `JmUserProfile` | 编辑用户资料，仅移动端 |
+| `editUserProfile(String uid, Map)` | `JmUserProfile` | 编辑当前用户资料，网页端忽略 `uid` |
 
 ## 评论
 
@@ -52,9 +52,9 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `postComment(String, String)` | `JmComment` | 发表本子评论 |
 | `replyToComment(String, String, String)` | `JmComment` | 回复本子评论 |
 | `deleteComment(String)` | `void` | 按评论或回复自身的 CID 删除，仅移动端 |
-| `deleteComment(JmComment)` | `void` | 删除目标项并提交已知的关联 ID，仅移动端 |
-| `postBlogComment(String, String, String)` | `JmComment` | 发表博客评论，仅移动端 |
-| `replyToBlogComment(String, String, String, String)` | `JmComment` | 回复博客评论，仅移动端 |
+| `deleteComment(JmComment)` | `void` | 删除指定评论或回复 |
+| `postBlogComment(String, String, String)` | `JmComment` | 发表博客评论 |
+| `replyToBlogComment(String, String, String, String)` | `JmComment` | 回复博客评论 |
 
 ## 收藏
 
@@ -67,7 +67,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `addFavoriteTags(List)` | `void` | 添加收藏标签，仅移动端 |
 | `removeFavoriteTags(List)` | `void` | 删除收藏标签，仅移动端 |
 | `getTagsBlock()` | `JmTagBlockStatus` | 获取屏蔽选择、可选标签和编辑权限 |
-| `setBlockedTags(List<String>)` | `void` | 覆盖全部屏蔽选择，空列表表示清空，仅移动端 |
+| `setBlockedTags(List<String>)` | `void` | 覆盖全部屏蔽选择，空列表表示清空 |
 
 ## 发现
 
@@ -90,7 +90,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getUnreadCount()` | `Map` | 未读数量，仅移动端 |
 | `getAlbumTrackingList(int)` | `JmTrackingPage` | 追踪列表 |
 | `getAlbumSertracking(String)` | `boolean` | 查询追踪状态 |
-| `setAlbumSertracking(String)` | `void` | 切换追踪状态，仅移动端 |
+| `setAlbumSertracking(String)` | `void` | 切换追踪状态 |
 
 ## 签到
 

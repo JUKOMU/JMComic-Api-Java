@@ -15,7 +15,7 @@ public record JmCreatorWorkMeta(
         String workImage,
         /* 平台名称 */
         String platformName,
-        /* 作品发布日期，如 "2026-04-01 16:14:49" */
+        /* 作品发布日期，网页端保留页面显示的时间文本 */
         String workDate,
         /* 创作者名称 */
         String authorName,
@@ -62,7 +62,7 @@ public record JmCreatorWorkMeta(
     /**
      * 获取作品发布日期
      *
-     * @return 发布日期，如 "2026-04-01 16:14:49"
+     * @return 发布日期，网页端保留页面显示的时间文本
      */
     public String getWorkDate() {
         return workDate;

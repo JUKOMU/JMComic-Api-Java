@@ -360,7 +360,7 @@ Sign in before posting or replying to comments.
 ```java
 // Get album comments
 JmCommentList comments = client.getComments(
-    ForumQuery.album("1173049").mode(ForumMode.ALL).page(1).build());
+    ForumQuery.album("1173049").page(1).build());
 comments.getList().forEach(c ->
     System.out.println(c.getUsername() + ": " + c.getContent()));
 
@@ -378,6 +378,10 @@ client.getComments(ForumQuery.novelChapter("12345", "67890").page(1).build());
 
 // Get blog comments
 client.getComments(ForumQuery.blog("blogId").page(1).build());
+
+// Post and reply to blog comments
+client.postBlogComment("albumId", "blogId", "Comment");
+client.replyToBlogComment("albumId", "blogId", "Reply", parentCommentId);
 ```
 
 ### Favorite Management
@@ -414,6 +418,9 @@ JmUserInfo user = client.login("username", "password");
 // View profile
 JmUserProfile profile = client.getUserProfile(user.getUid());
 
+// Update nickname
+client.editUserProfile(user.getUid(), Map.of("nickname", "new_nick"));
+
 // List coin tasks
 JmTaskList tasks = client.getTasks("coin", "");
 
@@ -431,11 +438,7 @@ if (!options.isEmpty()) {
 }
 ```
 
-Profile updates and make-up check-ins require the API client.
-
-```java
-client.editUserProfile(user.getUid(), Map.of("nickname", "new_nick"));
-```
+Make-up check-ins require the API client.
 
 `result.msg()` preserves the original check-in receipt. `coin()` and `exp()` return the coins and experience awarded, or `null` if the receipt omits the amounts. Records and progress may take time to update. Avoid resubmitting a successful check-in based on an immediate status query.
 
@@ -455,17 +458,20 @@ JmNovelPage searchResult = client.searchNovels("keyword");
 JmNovelFavoritePage novelFavorites = client.getNovelFavorites(
     new FavoriteQuery.Builder().folderId(0).page(1).build());
 
+// Toggle novel favorite status
+client.toggleNovelFavorite("novelId");
+
 // The HTML client ignores the language parameter and returns the original text.
 JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
 
-// Post and reply to novel comments (API client only)
+// Post and reply to novel comments
 client.postNovelComment("novelId", "Amazing!", null);
 client.replyToNovelComment("novelId", "Agreed", parentCommentId, null);
 ```
 
 ### Creator Subsystem
 
-Creator and work queries require the API client.
+When the HTML client cannot determine the total number of authors or works, `total()` returns `0`. Use `list()` to read the current page.
 
 ```java
 // Get authors list
@@ -500,20 +506,20 @@ JmSearchPage serialization = client.getSerialization(1); // HTML returns all com
 JmWeeklyPicksList picks = client.getWeeklyPicksList();
 JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail("", "manga", 1);
 
-// Check serial tracking
+// Check and toggle serial tracking
 JmTrackingPage tracking = client.getAlbumTrackingList(1);
 boolean isTracking = client.getAlbumSertracking("albumId");
+client.setAlbumSertracking("albumId");
 
 // Watch history
 List<JmAlbumMeta> history = client.getWatchHistory();
 client.deleteWatchHistory("albumId");
 ```
 
-Random recommendations and toggling tracking require the API client.
+Random recommendations require the API client.
 
 ```java
 List<JmAlbumMeta> random = client.getRandomRecommend();
-client.setAlbumSertracking("albumId");
 ```
 
 ---

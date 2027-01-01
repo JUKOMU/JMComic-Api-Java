@@ -1,6 +1,6 @@
 # JmCreatorClient 接口
 
-`JmCreatorClient` 提供创作者和作品查询，仅移动端支持。
+`JmCreatorClient` 提供创作者和作品查询。
 
 ## 方法列表
 

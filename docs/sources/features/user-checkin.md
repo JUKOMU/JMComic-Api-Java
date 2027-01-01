@@ -8,7 +8,7 @@
 JmUserInfo user = client.login("username", "password");
 ```
 
-网页端登录返回的 `JmUserInfo` 仅填充用户名，`user.getUid()` 为 `null`。读取资料、查询签到状态、签到和获取签到年份时，移动端传入当前用户 ID，网页端忽略该参数。
+网页端登录返回的 `JmUserInfo` 仅填充用户名，`user.getUid()` 为 `null`。读取或编辑资料、查询签到状态、签到和获取签到年份时，移动端传入当前用户 ID，网页端忽略该参数。
 
 ## 登出
 
@@ -24,7 +24,9 @@ JmUserProfile profile = client.getUserProfile(user.getUid());
 
 网页端未设置生日时，`birthday()` 保留页面上的 `0000-00-00`。
 
-## 编辑用户资料（仅移动端）
+## 编辑用户资料
+
+只需传入要修改的字段。网页端会保留表单中未指定的值，提交后重新读取资料并核对修改结果。
 
 ```java
 client.editUserProfile(user.getUid(),

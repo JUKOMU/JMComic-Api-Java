@@ -8,7 +8,6 @@
 // 获取本子评论
 JmCommentList comments = client.getComments(
         ForumQuery.album("1173049")
-                .mode(ForumMode.ALL)
                 .page(1)
                 .build());
 
@@ -50,14 +49,14 @@ JmComment reply = client.replyToComment(
 
 ## 删除评论
 
-仅移动端支持删除评论。调用 `client.deleteComment(target)` 时，`target` 可以是列表中选中的 `JmComment`，也可以是目标自身的 CID 字符串。删除回复时使用回复的 CID，传入父评论的 CID 将指向父评论。删除权限由服务端校验。
+两端均可将评论列表中的 `JmComment` 传给 `client.deleteComment(target)`。删除回复时传入回复本身。仅移动端支持直接传入目标的 CID 字符串。删除权限由服务端校验。
 
 ## 博客评论
 
 ```java
-// 发表博客评论（仅移动端）
+// 发表博客评论
 client.postBlogComment("albumId", "blogId", "评论内容");
 
-// 回复博客下的评论（仅移动端）
+// 回复博客下的评论
 client.replyToBlogComment("albumId", "blogId", "内容", parentCommentId);
 ```

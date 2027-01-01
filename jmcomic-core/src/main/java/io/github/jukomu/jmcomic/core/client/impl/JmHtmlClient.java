@@ -10,9 +10,11 @@ import io.github.jukomu.jmcomic.core.cache.CacheKey;
 import io.github.jukomu.jmcomic.core.client.AbstractJmClient;
 import io.github.jukomu.jmcomic.core.config.JmConfiguration;
 import io.github.jukomu.jmcomic.core.constant.JmConstants;
+import io.github.jukomu.jmcomic.core.net.interceptor.RetryAndDomainRedirectInterceptor;
 import io.github.jukomu.jmcomic.core.net.model.JmHtmlResponse;
 import io.github.jukomu.jmcomic.core.net.provider.JmDomainManager;
 import io.github.jukomu.jmcomic.core.parser.HtmlParser;
+import io.github.jukomu.jmcomic.core.util.JsonUtils;
 import okhttp3.*;
 import org.apache.commons.lang3.StringUtils;
 import org.jsoup.Jsoup;
@@ -25,6 +27,7 @@ import java.net.CookiePolicy;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -32,7 +35,7 @@ import java.util.stream.Collectors;
  * @Description: JmClient 接口的 HTML 实现。
  * <p>
  * 模拟浏览器访问禁漫网页端（HTML）来获取数据，不需要 App 签名认证。
- * 支持漫画阅读、小说浏览、搜索、收藏、评论、登录和签到等功能。
+ * 支持漫画阅读、小说浏览、创作者查询、搜索、收藏、评论、登录和签到等功能。
  * 不支持的操作会抛 UnsupportedOperationException，建议改用 JmApiClient。
  * @Project: jmcomic-api-java
  * @Date: 2025/10/28
@@ -305,12 +308,58 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmComment postBlogComment(String albumId, String blogId, String commentText) {
-        throw new UnsupportedOperationException("Posting blog comment via HTML client is not currently supported. Use JmApiClient instead.");
+        return submitPageComment(albumId, blogId, "", "", commentText, null);
     }
 
     @Override
     public JmComment replyToBlogComment(String albumId, String blogId, String commentText, String parentCommentId) {
-        throw new UnsupportedOperationException("Replying to blog comment via HTML client is not currently supported. Use JmApiClient instead.");
+        return submitPageComment(albumId, blogId, "", "", commentText, requireParentId(parentCommentId));
+    }
+
+    private static String requireParentId(String parentId) {
+        if (StringUtils.isBlank(parentId) || "0".equals(parentId)) {
+            throw new IllegalArgumentException("回复时必须指定父评论 ID");
+        }
+        return parentId;
+    }
+
+    /**
+     * 博客和小说共用评论回复表单。顶层评论不带父评论 ID，章节评论另带章节 ID。
+     */
+    private JmComment submitPageComment(String albumId, String blogId, String novelId, String chapterId,
+                                        String text, String parentId) {
+        boolean blog = StringUtils.isNotBlank(blogId);
+        String id = blog ? blogId : novelId;
+        if (StringUtils.isBlank(id)) {
+            throw new IllegalArgumentException("评论对象 ID 不能为空");
+        }
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("ajax")
+                .addPathSegment(blog ? "blog_comment" : "novel_comment").build();
+        FormBody.Builder form = new FormBody.Builder()
+                .add(blog ? "blog_id" : "novel_id", id)
+                .add("comment", text);
+        if (!blog && StringUtils.isNotBlank(chapterId)) {
+            form.add("ncid", chapterId);
+        }
+        if (parentId == null) {
+            form.add("status", "false");
+            if (!blog) {
+                form.add("originator", "");
+            }
+        } else {
+            form.add("comment_id", parentId).add("is_reply", "1").add("forum_subject", "1")
+                    .add("originator", "");
+            if (blog || StringUtils.isBlank(chapterId)) {
+                form.add("ncid", "0");
+            }
+        }
+
+        String username = StringUtils.defaultString(loggedInUserName);
+        JsonObject result = submitAction(httpClient, url, form.build(), "提交评论");
+        String cid = HtmlParser.parseSubmittedCommentId(actionField(result, "cid"), actionField(result, "code"), parentId);
+        return new JmComment(cid, "", username, "", text, "", "", "", "", JmCommentExpInfo.empty(""),
+                StringUtils.defaultString(albumId), blogId, novelId, StringUtils.defaultString(chapterId),
+                "", 0, "", "", StringUtils.defaultString(parentId), false, List.of(), 0, 0);
     }
 
     @Override
@@ -381,12 +430,30 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public void deleteComment(String commentId) {
-        throw new UnsupportedOperationException("Deleting comments via HTML client is not currently supported. Use JmApiClient instead.");
+        throw new UnsupportedOperationException("网页端无法仅凭 CID 删除评论，请传入目标 JmComment");
     }
 
     @Override
     public void deleteComment(JmComment comment) {
-        throw new UnsupportedOperationException("Deleting comments via HTML client is not currently supported. Use JmApiClient instead.");
+        Objects.requireNonNull(comment, "请指定待删除的评论");
+        if (StringUtils.isBlank(comment.commentId()) || "0".equals(comment.commentId())) {
+            throw new IllegalArgumentException("评论 ID 不能为空或 0");
+        }
+        // 博客评论可能同时携带所属本子 ID，章节评论的删除目标仍是所属小说。
+        boolean blog = StringUtils.isNotBlank(comment.bid()) && !"0".equals(comment.bid());
+        boolean novel = StringUtils.isNotBlank(comment.nid()) && !"0".equals(comment.nid());
+        String type = blog ? "blog" : novel ? "novel" : "album";
+        String id = blog ? comment.bid() : novel ? comment.nid() : comment.aid();
+        if ((blog && novel) || StringUtils.isBlank(id) || "0".equals(id)) {
+            throw new IllegalArgumentException("无法确定评论所属的本子、博客或小说");
+        }
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("ajax").addPathSegment(type + "_comment_delete").build();
+        FormBody form = new FormBody.Builder().add("comment_id", comment.commentId())
+                .add("type_id", id).add("parent_id", StringUtils.defaultIfBlank(comment.parentCommentId(), "0")).build();
+        submitAction(httpClient, url, form, "删除评论");
+        if ("album".equals(type)) {
+            cachePool.remove(CacheKey.of(JmAlbum.class, id));
+        }
     }
 
     @Override
@@ -446,35 +513,29 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
      */
     @Override
     public JmFavoriteFolderResult manageFavoriteFolder(FavoriteFolderType type, String folderId, String folderName, String albumId) {
-        HttpUrl.Builder urlBuilder = newHttpUrlBuilder()
+        return submitFavoriteFolder("albums", type, folderId, folderName, albumId);
+    }
+
+    /**
+     * 漫画和小说分别提交到自己的收藏页，移动作品的表单字段均为 movefolder-aid。
+     */
+    private JmFavoriteFolderResult submitFavoriteFolder(String collection, FavoriteFolderType type, String folderId,
+                                                        String folderName, String itemId) {
+        HttpUrl url = newHttpUrlBuilder()
                 .addPathSegment("user")
                 .addPathSegment(getLoggedInUserName())
                 .addPathSegment("favorite")
-                .addPathSegment("albums");
+                .addPathSegment(collection).build();
 
         FormBody.Builder formBuilder = new FormBody.Builder();
-
-        if (type == FavoriteFolderType.ADD) {
-            formBuilder.add("addfolder-name", folderName);
+        switch (type) {
+            case ADD -> formBuilder.add("addfolder-name", folderName);
+            case DELETE -> formBuilder.add("deletefolder-name", folderId);
+            case EDIT -> formBuilder.add("editfolder-fid", folderId).add("editfolder-name", folderName);
+            case MOVE -> formBuilder.add("movefolder-fid", folderId).add("movefolder-aid", itemId);
         }
-
-        if (type == FavoriteFolderType.DELETE) {
-            formBuilder.add("deletefolder-name", folderId);
-        }
-
-        if (type == FavoriteFolderType.EDIT) {
-            formBuilder.add("editfolder-fid", folderId);
-            formBuilder.add("editfolder-name", folderName);
-        }
-
-        if (type == FavoriteFolderType.MOVE) {
-            formBuilder.add("movefolder-fid", folderId);
-            formBuilder.add("movefolder-aid", albumId);
-        }
-
-        JmHtmlResponse jmHtmlResponse = executePostRequest(urlBuilder.build(), formBuilder.build());
-
-        JmFavoriteFolderResult result = HtmlParser.parseFavoriteFolderResult(jmHtmlResponse.requireAccountContent());
+        String html = submitOnce(httpClient, url, formBuilder.build());
+        JmFavoriteFolderResult result = HtmlParser.parseFavoriteFolderResult(html);
         cachePool.clear();
         return result;
     }
@@ -510,7 +571,22 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmUserProfile editUserProfile(String uid, Map<String, String> params) {
-        throw new UnsupportedOperationException("Edit user profile via HTML client is not currently supported. Use JmApiClient instead.");
+        if (params == null || params.isEmpty()) {
+            throw new IllegalArgumentException("请指定需要更新的资料字段");
+        }
+        OkHttpClient session = httpClient;
+        HttpUrl url = newHttpUrlBuilder().addPathSegments("user/edit").build();
+        JmHtmlResponse page = executeHtmlRequest(session, getGetRequestBuilder(url).build());
+        Map<String, String> fields = HtmlParser.profileFields(page.requireAccountContent());
+        Map<String, String> updates = HtmlParser.profileUpdates(params, fields);
+        fields.putAll(updates);
+        FormBody.Builder body = new FormBody.Builder();
+        fields.forEach(body::add);
+        HttpUrl target = formUrl(page, "/user/edit");
+        HtmlParser.checkProfileSubmission(submitOnce(session, target, body.build()));
+        // 回显的表单可能只保留本次输入，重新读取已保存的资料后再返回。
+        String saved = executeHtmlRequest(session, getGetRequestBuilder(target).build()).requireAccountContent();
+        return HtmlParser.parseSavedProfile(saved, updates);
     }
 
     @Override
@@ -637,7 +713,12 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public void setBlockedTags(List<String> tags) {
-        throw new UnsupportedOperationException("Setting blocked tags via HTML client is not currently supported. Use JmApiClient instead.");
+        if (tags == null || tags.stream().anyMatch(StringUtils::isBlank)) {
+            throw new IllegalArgumentException("请提供完整的屏蔽列表，标签不能为空");
+        }
+        HttpUrl url = newHttpUrlBuilder().addPathSegments("ajax/user_tag_block_save").build();
+        FormBody form = new FormBody.Builder().add("tags", JsonUtils.toJson(tags)).build();
+        submitAction(httpClient, url, form, "保存标签屏蔽设置");
     }
 
     @Override
@@ -706,17 +787,26 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmComment postNovelComment(String novelId, String commentText, String chapterId) {
-        throw new UnsupportedOperationException("Posting novel comment via HTML client is not currently supported. Use JmApiClient instead.");
+        return submitPageComment("", "", novelId, chapterId, commentText, null);
     }
 
     @Override
     public JmComment replyToNovelComment(String novelId, String commentText, String parentCommentId, String chapterId) {
-        throw new UnsupportedOperationException("Replying to novel comment via HTML client is not currently supported. Use JmApiClient instead.");
+        return submitPageComment("", "", novelId, chapterId, commentText, requireParentId(parentCommentId));
     }
 
     @Override
     public void toggleNovelFavorite(String novelId) {
-        throw new UnsupportedOperationException("Toggle novel favorite via HTML client is not currently supported. Use JmApiClient instead.");
+        OkHttpClient session = httpClient;
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("novel").addPathSegment(novelId).build();
+        JmHtmlResponse page = executeHtmlRequest(session, getGetRequestBuilder(url).build());
+        boolean favorite = HtmlParser.requireNovelFavorite(page.requireAccountContent(), novelId);
+        HttpUrl action = formUrl(page, favorite ? "/ajax/delete_favorite_novel" : "/ajax/favorite_novel");
+        FormBody.Builder form = new FormBody.Builder().add("novel_id", novelId);
+        if (!favorite) {
+            form.add("fid", "0");
+        }
+        submitAction(session, action, form.build(), favorite ? "取消收藏小说" : "收藏小说");
     }
 
     @Override
@@ -727,7 +817,7 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmFavoriteFolderResult manageNovelFavoriteFolder(FavoriteFolderType type, String folderId, String folderName, String novelId) {
-        throw new UnsupportedOperationException("Edit novel favorites via HTML client is not currently supported. Use JmApiClient instead.");
+        return submitFavoriteFolder("novels", type, folderId, folderName, novelId);
     }
 
     @Override
@@ -738,27 +828,84 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public JmCreatorPage getCreatorAuthors(int page, String searchQuery) {
-        throw new UnsupportedOperationException("Get creator authors via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl url = creatorListUrl(true, searchQuery).build();
+        HtmlParser.LibraryPage<JmCreatorMeta> result = creatorPage(url, page, HtmlParser::parseCreatorAuthors);
+        return new JmCreatorPage(result.total(), result.items());
     }
 
     @Override
     public JmCreatorWorkPage getCreatorWorks(int page, String searchValue, String lang, String source) {
-        throw new UnsupportedOperationException("Get creator works via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl.Builder url = creatorListUrl(false, searchValue);
+        addCreatorFilters(url, lang, source);
+        HtmlParser.LibraryPage<JmCreatorWorkMeta> result = creatorPage(url.build(), page, HtmlParser::parseCreatorWorks);
+        return new JmCreatorWorkPage(result.total(), result.items(), result.filters());
     }
 
     @Override
     public JmCreatorAuthorWorksPage getCreatorAuthorWorks(String creatorId, String language, String source, int page) {
-        throw new UnsupportedOperationException("Get creator author works via HTML client is not currently supported. Use JmApiClient instead.");
+        HttpUrl.Builder url = newHttpUrlBuilder().addPathSegment("library").addPathSegment(creatorId);
+        addCreatorFilters(url, language, source);
+        return HtmlParser.parseCreatorAuthorWorks(getCreatorPage(url.build(), page), creatorId, page);
     }
 
     @Override
     public JmCreatorWorkInfo getCreatorWorkInfo(String workId) {
-        throw new UnsupportedOperationException("Get creator work info via HTML client is not currently supported. Use JmApiClient instead.");
+        return HtmlParser.parseCreatorWorkInfo(getCreatorWorkPage(workId), workId);
     }
 
     @Override
     public JmCreatorWorkDetail getCreatorWorkDetail(String workId) {
-        throw new UnsupportedOperationException("Get creator work detail via HTML client is not currently supported. Use JmApiClient instead.");
+        return HtmlParser.parseCreatorWorkDetail(getCreatorWorkPage(workId), workId);
+    }
+
+    /**
+     * 书库的作者和作品共用搜索表单，未指定关键词时直接访问对应列表。
+     */
+    private HttpUrl.Builder creatorListUrl(boolean authors, String search) {
+        if (StringUtils.isNotBlank(search)) {
+            return newHttpUrlBuilder().addPathSegment("blog_library.php")
+                    .addQueryParameter("category", authors ? "art" : "alb").addQueryParameter("search_value", search);
+        }
+        return newHttpUrlBuilder().addPathSegment("blog_library").addPathSegment(authors ? "artists" : "albums");
+    }
+
+    private static void addCreatorFilters(HttpUrl.Builder url, String language, String source) {
+        if (StringUtils.isNotBlank(language)) {
+            url.addQueryParameter("language", language);
+        }
+        if (StringUtils.isNotBlank(source)) {
+            url.addQueryParameter("service", source);
+        }
+    }
+
+    private String getCreatorPage(HttpUrl url, int page) {
+        if (page < 1) {
+            throw new IllegalArgumentException("书库页码必须从 1 开始");
+        }
+        if (page > 1) {
+            url = url.newBuilder().addQueryParameter("page", String.valueOf(page)).build();
+        }
+        return executeGetRequest(url).requireAccountContent();
+    }
+
+    /**
+     * 网页只标注末页页码，需读取末页条数才能计算总数。超过可访问范围时保留当前页数据。
+     */
+    private <T> HtmlParser.LibraryPage<T> creatorPage(HttpUrl url, int page,
+                                                     Function<String, HtmlParser.LibraryPage<T>> parser) {
+        HtmlParser.LibraryPage<T> result = parser.apply(getCreatorPage(url, page));
+        result.requirePage(page);
+        if (result.number() < result.lastPage()) {
+            HtmlParser.LibraryPage<T> last = parser.apply(getCreatorPage(url, result.lastPage()));
+            result = result.withLastPage(last);
+        }
+        return result.forRequest(page);
+    }
+
+    private String getCreatorWorkPage(String workId) {
+        // 作品 ID 可以单独定位作品，作者路径段传 0 时由网页加载实际作者信息。
+        HttpUrl url = newHttpUrlBuilder().addPathSegments("library/0").addPathSegment(workId).build();
+        return executeGetRequest(url).requireAccountContent();
     }
 
     // == 通知/任务/签到/每周必看/设置 ==
@@ -810,7 +957,16 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     @Override
     public void setAlbumSertracking(String id) {
-        throw new UnsupportedOperationException("Set sertracking via HTML client is not currently supported. Use JmApiClient instead.");
+        OkHttpClient session = httpClient;
+        HttpUrl url = newHttpUrlBuilder().addPathSegment("album").addPathSegment(id).build();
+        JmHtmlResponse page = executeHtmlRequest(session, getGetRequestBuilder(url).build());
+        HtmlParser.TrackingButton button = HtmlParser.parseTrackingButton(page.requireAccountContent(), id);
+        FormBody.Builder form = new FormBody.Builder().add("album_id", id).add("track", button.tracked() ? "0" : "1");
+        if (!button.tracked()) {
+            form.add("sutime", button.updateTime());
+        }
+        HttpUrl action = formUrl(page, "/ajax/album_sertracking");
+        submitAction(session, action, form.build(), button.tracked() ? "取消追更" : "开启追更");
     }
 
     @Override
@@ -1172,6 +1328,46 @@ public final class JmHtmlClient extends AbstractJmClient implements JmNovelClien
 
     private JmHtmlResponse executeGetRequest(HttpUrl url) {
         return executeHtmlRequest(httpClient, getGetRequestBuilder(url).build());
+    }
+
+    /**
+     * 页面可能经过重定向，表单只提交到提供页面的候选站点。
+     */
+    private HttpUrl formUrl(JmHtmlResponse page, String path) {
+        HttpUrl origin = page.<Response>getRawResponse().request().url();
+        if (!origin.isHttps() || origin.port() != 443) {
+            throw new ResponseException("网页表单来源与站点不符");
+        }
+        domainManager.requireCandidateDomain(origin.host());
+        return origin.resolve(path);
+    }
+
+    /**
+     * 写操作在连接中断时可能已经生效，不能因未收到回执而重放表单。
+     * 从页面取得状态的操作沿用读取该页面的会话和线路。
+     */
+    private String submitOnce(OkHttpClient session, HttpUrl url, FormBody body) {
+        if (session != httpClient) {
+            throw new ResponseException("登录会话已变更，请重新读取后再提交");
+        }
+        if (JmConstants.PLACEHOLDER_HOST.equals(url.host())) {
+            String host = domainManager.getBestDomain();
+            if (host == null) {
+                throw new NetworkException("没有可用的网页线路");
+            }
+            url = url.newBuilder().host(host).build();
+        }
+        OkHttpClient client = RetryAndDomainRedirectInterceptor.singleAttemptBuilder(session)
+                .followSslRedirects(false).build();
+        return executeHtmlRequest(client, getPostRequestBuilder(url, body).build()).requireAccountContent();
+    }
+
+    private JsonObject submitAction(OkHttpClient session, HttpUrl url, FormBody body, String action) {
+        JsonObject data = parseActionResponse(submitOnce(session, url, body), action);
+        if (!"1".equals(actionField(data, "status")) || "true".equals(actionField(data, "err"))) {
+            throw actionFailure(data, action);
+        }
+        return data;
     }
 
     /**

@@ -23,7 +23,7 @@ public record JmTagBlockStatus(
         List<String> savedTags, List<JmTagBlock> tagList
 ) {
     /**
-     * 按等级、解锁及冷却条件判断表单是否可编辑。仅移动端支持提交修改。
+     * 按等级、解锁及冷却条件判断表单是否可编辑，提交时仍由服务端校验。
      */
     public boolean canEdit() {
         return editable && unlocked && levelOk && level >= 8;

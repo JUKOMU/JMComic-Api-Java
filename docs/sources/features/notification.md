@@ -40,7 +40,7 @@ tracking.getItem().forEach(item ->
 boolean isTracking = client.getAlbumSertracking("albumId");
 ```
 
-仅移动端支持切换追踪状态。
+切换追踪状态时，网页端会读取本子详情页上的追更按钮。
 
 ```java
 // 已追踪时取消追踪，未追踪时添加追踪

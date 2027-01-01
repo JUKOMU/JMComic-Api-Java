@@ -9,14 +9,14 @@ import java.util.List;
  * @Date: 2026/4/26
  */
 public record JmCreatorPage(
-        /* 总创作者数 */
+        /* 总创作者数，网页端无法确定总数时为 0 */
         int total,
         /* 当前页创作者列表 */
         List<JmCreatorMeta> list
 ) {
 
     /**
-     * 获取总创作者数
+     * 获取总创作者数。网页端无法确定总数时返回 0。
      *
      * @return 总创作者数
      */

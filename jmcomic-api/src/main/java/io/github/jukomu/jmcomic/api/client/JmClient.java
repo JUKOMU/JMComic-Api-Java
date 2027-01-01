@@ -131,10 +131,10 @@ public interface JmClient {
     JmUserProfile getUserProfile(String uid);
 
     /**
-     * 编辑用户个人资料，仅移动端支持。
+     * 编辑当前用户的个人资料，未指定的字段保留原值。
      *
-     * @param uid    用户ID
-     * @param params 要更新的字段键值对
+     * @param uid    当前用户 ID，网页端忽略该参数，可传 {@code null}
+     * @param params 要更新的字段键值对，例如 {@code Map.of("nickname", "新昵称")}
      * @return 更新后的用户个人资料
      */
     JmUserProfile editUserProfile(String uid, Map<String, String> params);
@@ -178,7 +178,7 @@ public interface JmClient {
     JmComment replyToComment(String entityId, String commentText, String parentCommentId);
 
     /**
-     * 对博客发表评论，仅移动端支持。
+     * 对博客发表评论。
      *
      * @param albumId     博客所属本子ID
      * @param blogId      博客ID
@@ -188,7 +188,7 @@ public interface JmClient {
     JmComment postBlogComment(String albumId, String blogId, String commentText);
 
     /**
-     * 回复博客下的评论，仅移动端支持。
+     * 回复博客下的评论。
      *
      * @param albumId         博客所属本子ID
      * @param blogId          博客ID
@@ -207,7 +207,7 @@ public interface JmClient {
     void deleteComment(String commentId);
 
     /**
-     * 删除指定评论或回复，同时提交其关联的漫画、博客或小说 ID，仅移动端支持。
+     * 删除指定评论或回复。网页端根据评论中的关联 ID 确定所属漫画、博客或小说。
      *
      * @param comment 从评论列表取得的目标项，必须包含自身 CID
      * @throws ResponseException 服务端拒绝删除或未确认成功
@@ -282,7 +282,7 @@ public interface JmClient {
     JmTagBlockStatus getTagsBlock();
 
     /**
-     * 使用完整的标签选择覆盖当前屏蔽设置，仅移动端支持。写入结果不确定时应重新读取设置核对。
+     * 使用完整的标签选择覆盖当前屏蔽设置。写入结果不确定时应重新读取设置核对。
      *
      * @param tags 要屏蔽的全部标签，空列表表示清空屏蔽
      * @throws IllegalArgumentException 列表为 null 或含空白、null 标签
@@ -414,7 +414,7 @@ public interface JmClient {
     boolean getAlbumSertracking(String id);
 
     /**
-     * 切换本子的连载跟踪状态，仅移动端支持。
+     * 切换本子的连载跟踪状态。网页端会读取本子详情以确认当前状态。
      *
      * @param id 本子ID
      */

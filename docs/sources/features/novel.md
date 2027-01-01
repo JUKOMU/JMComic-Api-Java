@@ -41,9 +41,9 @@ JmNovelPage result = client.searchNovels("关键词");
 // 获取小说评论
 JmCommentList comments = client.getComments(ForumQuery.novel("novelId").page(1).build());
 
-// 发表评论（仅移动端）
+// 发表评论
 client.postNovelComment("novelId", "精彩!", null);
 
-// 回复评论（仅移动端）
+// 回复评论
 client.replyToNovelComment("novelId", "同感", parentCommentId, null);
 ```

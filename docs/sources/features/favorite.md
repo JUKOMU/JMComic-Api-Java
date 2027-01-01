@@ -23,6 +23,9 @@ favPage.getContent().forEach(meta ->
 
 ```java
 client.toggleAlbumFavorite("1064000", "0");
+
+// 收藏或取消收藏小说
+client.toggleNovelFavorite("novelId");
 ```
 
 ## 管理收藏文件夹
@@ -43,6 +46,10 @@ client.manageFavoriteFolder(
 // 移动本子到指定文件夹
 client.manageFavoriteFolder(
         FavoriteFolderType.MOVE, "targetFolderId", null, "albumId");
+
+// 移动小说到指定文件夹
+client.manageNovelFavoriteFolder(
+        FavoriteFolderType.MOVE, "targetFolderId", null, "novelId");
 ```
 
 ## 收藏标签（仅移动端）
@@ -62,4 +69,4 @@ client.removeFavoriteTags(List.of("标签1"));
 
 通过 `JmTagBlockStatus status = client.getTagsBlock()` 获取独立于收藏的屏蔽设置。`status.tagList()` 中的每项包含标签名称 `tag()`、展示名 `tagLabel()` 和屏蔽标记 `blocked()`。`status.savedTags()` 保留已保存的选择。网页端的 `lastConfirmAt()` 和 `nextEditableAt()` 为 `null`。
 
-仅移动端支持修改屏蔽设置。编辑前可检查 `status.canEdit()`、`status.lockReason()` 和 `status.nextEditableAt()`。调用 `client.setBlockedTags(tags)` 会用传入的完整列表覆盖原有选择，空列表表示清空。保存可能触发冷却，提交前可查看 `status.confirmNextPreview()`。若无法确认写入结果，应重新读取设置核对，避免重复提交。
+编辑前可检查 `status.canEdit()`、`status.lockReason()` 和 `status.nextEditableAt()`。调用 `client.setBlockedTags(tags)` 会用传入的完整列表覆盖原有选择，空列表表示清空。保存可能触发冷却，提交前可查看 `status.confirmNextPreview()`。若无法确认写入结果，应重新读取设置核对，避免重复提交。

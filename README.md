@@ -365,7 +365,7 @@ List<BaseDownloadTask> active = manager.getActiveTasks();
 ```java
 // 获取本子评论
 JmCommentList comments = client.getComments(
-    ForumQuery.album("1173049").mode(ForumMode.ALL).page(1).build());
+    ForumQuery.album("1173049").page(1).build());
 comments.getList().forEach(c ->
     System.out.println(c.getUsername() + ": " + c.getContent()));
 
@@ -383,6 +383,10 @@ client.getComments(ForumQuery.novelChapter("12345", "67890").page(1).build());
 
 // 获取博客评论
 client.getComments(ForumQuery.blog("blogId").page(1).build());
+
+// 发表和回复博客评论
+client.postBlogComment("albumId", "blogId", "评论内容");
+client.replyToBlogComment("albumId", "blogId", "回复内容", parentCommentId);
 ```
 
 ### 收藏管理
@@ -419,6 +423,9 @@ JmUserInfo user = client.login("username", "password");
 // 获取资料
 JmUserProfile profile = client.getUserProfile(user.getUid());
 
+// 修改昵称
+client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
+
 // 查询金币任务
 JmTaskList tasks = client.getTasks("coin", "");
 
@@ -436,11 +443,7 @@ if (!options.isEmpty()) {
 }
 ```
 
-编辑资料和补签仅移动端支持。
-
-```java
-client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
-```
+补签仅移动端支持。
 
 签到成功后，`result.msg()` 保留原始回执，`coin()` 和 `exp()` 分别返回本次获得的金币和经验，未提供时为 `null`。签到记录和进度可能延迟更新，请勿因立即查询仍显示未签而重复提交。
 
@@ -460,17 +463,20 @@ JmNovelPage searchResult = client.searchNovels("关键词");
 JmNovelFavoritePage novelFavorites = client.getNovelFavorites(
     new FavoriteQuery.Builder().folderId(0).page(1).build());
 
+// 切换小说收藏状态
+client.toggleNovelFavorite("novelId");
+
 // 获取章节正文，网页端忽略语言参数并返回原文
 JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
 
-// 发表和回复小说评论（仅移动端）
+// 发表和回复小说评论
 client.postNovelComment("novelId", "精彩!", null);
 client.replyToNovelComment("novelId", "同感", parentCommentId, null);
 ```
 
 ### 创作者子系统
 
-创作者和作品查询仅移动端支持。
+网页端无法确定作者或作品总数时，`total()` 为 `0`，当前页数据仍可通过 `list()` 获取。
 
 ```java
 // 获取作者列表
@@ -505,20 +511,20 @@ JmSearchPage serialization = client.getSerialization(1); // 网页端一次返�
 JmWeeklyPicksList picks = client.getWeeklyPicksList();
 JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail("", "manga", 1);
 
-// 查询连载追踪
+// 查询和切换连载追踪
 JmTrackingPage tracking = client.getAlbumTrackingList(1);
 boolean isTracking = client.getAlbumSertracking("albumId");
+client.setAlbumSertracking("albumId");
 
 // 浏览历史
 List<JmAlbumMeta> history = client.getWatchHistory();
 client.deleteWatchHistory("albumId");
 ```
 
-随机推荐和切换追踪状态仅移动端支持。
+随机推荐仅移动端支持。
 
 ```java
 List<JmAlbumMeta> random = client.getRandomRecommend();
-client.setAlbumSertracking("albumId");
 ```
 
 ---
