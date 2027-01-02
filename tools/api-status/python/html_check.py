@@ -17,14 +17,19 @@ from jmcomic.jm_exception import AuthExpiredException, JmcomicException
 class ReviewClient(JmHtmlClient):
     """发现限流或访问验证就终止复核，不切换线路或重复登录。"""
 
-    restricted = False
+    restriction = None
 
     def raise_if_resp_should_retry(self, resp, is_image, **kwargs):
-        if (resp.status_code in (403, 429) or resp.headers.get("cf-mitigated") == "challenge"
-                or (not is_image and not resp.headers.get("content-type", "").startswith("image/")
-                    and ("window._cf_chl_opt" in resp.text[:8192]
-                         or "<title>Just a moment...</title>" in resp.text[:8192]))):
-            self.restricted = True
+        if resp.status_code == 429:
+            self.restriction = "rate_limited"
+        elif (resp.headers.get("cf-mitigated") == "challenge"
+              or (not is_image and not resp.headers.get("content-type", "").startswith("image/")
+                  and ("window._cf_chl_opt" in resp.text[:8192]
+                       or "<title>Just a moment...</title>" in resp.text[:8192]))):
+            self.restriction = "challenge"
+        elif resp.status_code == 403:
+            self.restriction = "forbidden"
+        if self.restriction:
             raise OSError("Access restricted")
         return super().raise_if_resp_should_retry(resp, is_image, **kwargs)
 
@@ -40,7 +45,13 @@ def native(client, method, samples):
     match method:
         case "getAlbum":
             album = client.get_album_detail(samples[method])
-            return album.album_id == samples[method] and bool(album.name)
+            if album.album_id != samples[method] or not album.name or not len(album):
+                return False
+            photo = album[0].photo_id
+            if not re.fullmatch("[0-9]+", photo):
+                return False
+            samples.setdefault("photo", photo)
+            return True
         case "getPhoto":
             photo = client.get_photo_detail(samples[method], fetch_album=False)
             return photo.photo_id == samples[method] and len(photo) > 0
@@ -74,7 +85,11 @@ def native(client, method, samples):
         case "getAlbumTrackingList":
             return client.album_tracking().content is not None
         case "getDailyCheckInStatus":
-            return client.get_daily().is_success
+            # HTTP 成功也可能返回错误页，只有签到日历本身可用才算通过。
+            event = client.get_daily().json()
+            return (isinstance(event, dict) and event.get("error") in (None, "", "finished")
+                    and event.get("status") in (None, "", "1", 1)
+                    and all(isinstance(event.get(key), list) for key in ("dateArray", "dateMiss", "dateEvent")))
     return None
 
 
@@ -138,10 +153,59 @@ def check_page(client, method, samples, username):
     origin = urlsplit(str(response.url))
     validator = subprocess.run(
         ["java", "PageCheck", method, identifier, f"{origin.scheme}://{origin.hostname}/"],
-        input=response.text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        input=response.text.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         timeout=15, env={k: os.environ[k] for k in ("PATH", "CLASSPATH")},
     )
-    return "page" if validator.returncode == 0 else "failed"
+    if validator.returncode:
+        return "failed"
+    # 只补齐缺失的查询参数，已有 Java 样本时按原请求复核。
+    for key, value in json.loads(validator.stdout).items():
+        samples.setdefault(key, value)
+    return "page"
+
+
+DEPENDENCIES = {
+    "getPromoteList": "promotion", "getNovelDetail": "novel", "getNovelChapter": "chapter",
+    "getCreatorAuthorWorks": "creator", "getCreatorWorkInfo": "work",
+    "getCreatorWorkDetail": "work", "filterDailyCheckInList": "year",
+}
+
+
+def check_method(client, method, samples, username):
+    if method in {"getAlbum", "getComments"}:
+        # 优先复核 Java 使用的作品。详情与评论独立选样，每本至多请求一次。
+        albums = samples["albums"].split(",")
+        if samples.get(method) in albums:
+            albums.remove(samples[method])
+            albums.insert(0, samples[method])
+        for album in albums:
+            samples[method] = album
+            try:
+                if native(client, method, samples):
+                    return "python"
+            except AuthExpiredException:
+                raise
+            except (JmcomicException, ValueError, KeyError, IndexError):
+                if client.restriction:
+                    raise
+        return "failed"
+    if method in {"getComicRead", "getPhoto"} and not samples.get(method):
+        if not samples.get("photo"):
+            return "dependency"
+        samples[method] = samples["photo"]
+    if method in DEPENDENCIES and not samples.get(DEPENDENCIES[method]):
+        return "dependency"
+    valid = native(client, method, samples)
+    if valid is None:
+        return check_page(client, method, samples, username)
+    return "python" if valid else "failed"
+
+
+def record(reason, start=None):
+    item = {"review": reason}
+    if start is not None and reason != "dependency":
+        item["reviewLatencyMs"] = round((monotonic() - start) * 1000)
+    return item
 
 
 def review(request):
@@ -149,45 +213,66 @@ def review(request):
     samples = request["samples"]
     deadline = monotonic() + 150
     reviews = {}
+    public_success = False
+    blocked = False
     for group, site_key in (("public", "site"), ("account", "loginSite")):
         methods = request[group]
-        if not methods or not samples.get(site_key):
+        if not methods:
+            continue
+        if blocked:
+            reviews.update(dict.fromkeys(methods, record("blocked")))
+            continue
+        if not samples.get(site_key):
+            reviews.update(dict.fromkeys(methods, record("unavailable")))
             continue
         if monotonic() >= deadline:
-            reviews.update(dict.fromkeys(methods, "budget"))
+            reviews.update(dict.fromkeys(methods, record("budget")))
+            continue
+        if group == "account" and request["requirePublicSuccess"] and not public_success:
+            reviews.update(dict.fromkeys(methods, record("dependency")))
             continue
         client = client_for(samples[site_key])
         username = ""
         if group == "account":
             username = os.environ["JM_USERNAME"]
+            start = monotonic()
             try:
                 client.login(username, os.environ["JM_PASSWORD"])
             except (JmcomicException, ValueError, OSError):
-                reason = "restricted" if client.restricted else "auth"
-                reviews.update(dict.fromkeys(methods, reason))
+                reviews.update(dict.fromkeys(methods, record("blocked" if client.restriction else "auth")))
+                if "login" in methods:
+                    reviews["login"] = record(client.restriction or "auth", start)
                 return reviews
+            if "login" in methods:
+                reviews["login"] = record("python", start)
         for method in methods:
+            if method == "login":
+                continue
+            if blocked and method != "fetchImageBytes":
+                reviews[method] = record("blocked")
+                continue
             if monotonic() >= deadline:
-                reviews[method] = "budget"
+                reviews[method] = record("budget")
                 continue
             # 图床与主站独立。固定图片的访问限制不能中断其余主站查询的复核。
             target = client_for(urlsplit(samples["image"]).hostname) if method == "fetchImageBytes" else client
+            start = monotonic()
             try:
-                if method == "login":
-                    reviews[method] = "python"
-                    continue
-                valid = native(target, method, samples)
-                if valid is None:
-                    reviews[method] = check_page(target, method, samples, username)
-                else:
-                    reviews[method] = "python" if valid else "failed"
+                result = check_method(target, method, samples, username)
             except AuthExpiredException:
-                reviews[method] = "auth"
-                return reviews
-            except (JmcomicException, ValueError, KeyError, IndexError, OSError, subprocess.TimeoutExpired):
-                reviews[method] = "restricted" if target.restricted else "failed"
-                if client.restricted:
+                result = "auth"
+                if group == "account":
+                    reviews[method] = record(result, start)
+                    for pending in methods:
+                        reviews.setdefault(pending, record("auth"))
                     return reviews
+            except (JmcomicException, ValueError, KeyError, IndexError, OSError, subprocess.TimeoutExpired):
+                result = target.restriction or "failed"
+                if client.restriction:
+                    blocked = True
+            reviews[method] = record(result, start)
+            if group == "public" and target is client and result in {"python", "page"}:
+                public_success = True
     return reviews
 
 

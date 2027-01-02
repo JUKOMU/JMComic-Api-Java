@@ -32,6 +32,8 @@ final class Checks {
     }
 
     void run(boolean account, boolean heavy) {
+        // 首次网页请求就有可能中止，复核不能依赖 Java 已读取过漫画详情。
+        if (!api) probe.samples.put("albums", String.join(",", ALBUM_IDS));
         if (heavy) {
             probe.samples.put("image", IMAGE.getDownloadUrl());
             probe.check("fetchImageBytes", () -> client.fetchImageBytes(IMAGE), bytes -> bytes.length > 0);
@@ -77,6 +79,7 @@ final class Checks {
             if (album == null) continue;
             if (selected == null) selected = albumId;
             String photoId = album.photoMetas().get(0).id();
+            probe.samples.putIfAbsent("photo", photoId);
             if (!read) {
                 read = probe.candidate("getComicRead", photoId, () -> client.getComicRead(photoId),
                         a -> photoId.equals(a.id()) && populated(a.images())) != null;
@@ -107,7 +110,8 @@ final class Checks {
                 p -> p.currentPage() == 1 && p.list() != null);
         List<JmPromoteCategory> promotions = probe.check("getPromote", client::getPromote, Checks::populated);
         JmPromoteCategory sample = promotions == null ? null : promotions.stream()
-                .filter(this::supportedPromotion).findFirst().orElse(null);
+                .filter(item -> api ? "promote".equals(item.type()) && text(item.id()) : htmlPromotion(item))
+                .findFirst().orElse(null);
         if (sample == null) {
             probe.skip("getPromoteList", promotions == null ? "dependency" : "sample");
         } else {
@@ -116,8 +120,7 @@ final class Checks {
         }
     }
 
-    private boolean supportedPromotion(JmPromoteCategory item) {
-        if (api) return "promote".equals(item.type()) && text(item.id());
+    static boolean htmlPromotion(JmPromoteCategory item) {
         // 只取已知的站内列表路径，不跟随任意推广链接。
         String path = item.filterVal();
         return text(path) && path.matches("/(albums|search/photos|serialization)(/[a-zA-Z0-9_-]+)*(\\?[^#]*)?");
@@ -137,9 +140,7 @@ final class Checks {
         probe.samples.put("novel", novelId);
         JmNovelDetail detail = probe.check("getNovelDetail", () -> novels.getNovelDetail(novelId),
                 n -> novelId.equals(n.id()) && text(n.name()) && n.series() != null);
-        String chapter = detail == null ? null : detail.series().stream()
-                .filter(c -> "0".equals(c.isNeedBuyNc()) && (!text(c.isNeedLogin()) || "0".equals(c.isNeedLogin())))
-                .map(JmNovelChapterMeta::NCID).filter(Checks::id).findFirst().orElse(null);
+        String chapter = detail == null ? null : publicChapter(detail);
         if (chapter == null) {
             probe.skip("getNovelChapter", detail == null ? "dependency" : "sample");
         } else {
@@ -147,6 +148,12 @@ final class Checks {
             probe.check("getNovelChapter", () -> novels.getNovelChapter(chapter, "0"),
                     c -> chapter.equals(Long.toString(c.ncid())) && text(c.contentText()));
         }
+    }
+
+    static String publicChapter(JmNovelDetail detail) {
+        return detail.series().stream()
+                .filter(c -> "0".equals(c.isNeedBuyNc()) && (!text(c.isNeedLogin()) || "0".equals(c.isNeedLogin())))
+                .map(JmNovelChapterMeta::NCID).filter(Checks::id).findFirst().orElse(null);
     }
 
     private void creators() {
@@ -244,7 +251,7 @@ final class Checks {
         return value != null && !value.isBlank();
     }
 
-    private static boolean id(String value) {
+    static boolean id(String value) {
         return value != null && value.matches("[0-9]+");
     }
 }

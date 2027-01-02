@@ -28,7 +28,10 @@ STOP_REASONS = {"restricted", "initialization", "budget", "runner", "auth"}
 SKIPS = {"credentials", "login_failed", "dependency", "sample", "login_rejected",
          "client_restricted", "profile_empty"}
 OUTCOMES = {"ok"} | FAILURES | STOP_REASONS | SKIPS
-REVIEWS = {"python", "page", "failed", "restricted", "unavailable", "auth", "budget"}
+RESTRICTIONS = {"forbidden", "challenge", "rate_limited"}
+REVIEWABLE = FAILURES | {"restricted", "client_restricted", "dependency", "login_failed"}
+REVIEWS = RESTRICTIONS | {"python", "page", "failed", "blocked", "unavailable", "auth", "budget",
+                          "credentials", "dependency", "rate_pause"}
 
 
 def timestamp(instant):
@@ -89,12 +92,24 @@ def observations(report, client, intervals, now):
             if type(latency) is not int or latency < 0:
                 raise ValueError(f"检测耗时无效 {client}.{name}")
             item["latencyMs"] = latency
-        if "review" in entry:
-            if client != "html" or outcome not in FAILURES or entry["review"] not in REVIEWS:
-                raise ValueError(f"网页复核结果无效 {client}.{name}")
-            item["review"] = entry["review"]
+        if "restriction" in entry:
+            if outcome != "restricted" or entry["restriction"] not in RESTRICTIONS:
+                raise ValueError(f"访问限制类型无效 {client}.{name}")
+            item["restriction"] = entry["restriction"]
         current[name] = item
     return current
+
+
+def attach_review(item, review):
+    """与 Java 观测分开记录，禁止把复核进程的其他字段写入公开统计。"""
+    if item["outcome"] not in REVIEWABLE or review["review"] not in REVIEWS:
+        raise ValueError("网页复核结果无效")
+    item["review"] = review["review"]
+    if "reviewLatencyMs" in review:
+        latency = review["reviewLatencyMs"]
+        if type(latency) is not int or latency < 0:
+            raise ValueError("网页复核耗时无效")
+        item["reviewLatencyMs"] = latency
 
 
 def merge_result(old, sample, commit, interval):
@@ -109,14 +124,21 @@ def merge_result(old, sample, commit, interval):
         recent = old and (datetime.fromisoformat(sample["checkedAt"]) - datetime.fromisoformat(old["checkedAt"])
                           <= timedelta(minutes=3 * interval))
         failures = (old["failures"] if recent else 0) + 1
-        if sample.get("review") in {"python", "page"}:
-            status = "degraded"
-        else:
-            status = "failed" if failures >= 2 else "pending"
+        status = "failed" if failures >= 2 else "pending"
     elif outcome in {"restricted", "client_restricted", "sample", "dependency", "profile_empty"}:
         status = outcome
     else:
         status = "skipped"
+    review = sample.get("review")
+    if review in {"python", "page"}:
+        status = "degraded"
+    elif outcome in {"restricted", "client_restricted", "dependency", "login_failed"}:
+        if review == "failed":
+            status = "review_failed"
+        elif review in RESTRICTIONS:
+            status = "restricted"
+        elif review == "dependency":
+            status = "dependency"
     return {**sample, "status": status, "lastSuccessAt": last_success, "failures": failures, "commit": commit}
 
 

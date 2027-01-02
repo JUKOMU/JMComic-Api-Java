@@ -10,7 +10,7 @@
   ];
   const clients = { api: "API", html: "HTML" };
   const labels = {
-    ok: "正常", degraded: "降级", pending: "待确认", failed: "异常",
+    ok: "正常", degraded: "复核通过", pending: "待确认", failed: "异常", review_failed: "复核失败",
     restricted: "访问受限", client_restricted: "受限跳过", sample: "样本失效",
     dependency: "前置缺失", profile_empty: "资料为空", skipped: "未检测", stale: "已过期",
   };
@@ -18,15 +18,21 @@
     ok: "返回数据通过校验", invalid: "返回值缺少必要数据", parse: "响应解析失败",
     network: "网络请求失败", response: "服务返回错误", sample: "没有可用的检测样本",
     dependency: "前置查询未取得有效数据", restricted: "拒绝访问、限流或需要人机验证",
-    client_restricted: "该客户端已因访问限制停止，本方法未发起请求",
+    client_restricted: "Java 已因访问限制停止，本方法未由 Java 请求",
     profile_empty: "接口返回的可编辑资料均为空，无法判断资料是否完整",
     initialization: "客户端初始化未完成", budget: "本轮达到检测时限", runner: "检测程序未完成",
     credentials: "未配置检测账号", login_failed: "登录未成功，跳过账号查询",
     login_rejected: "服务未接受登录请求", auth: "需要有效的登录会话",
   };
+  const restrictions = {
+    forbidden: "HTTP 403，站点拒绝访问", rate_limited: "HTTP 429，站点限流", challenge: "站点要求人机验证",
+  };
   const reviews = {
-    python: "Python HTML 客户端查询通过", page: "目标网页可读，页面校验通过",
+    ...restrictions,
+    python: "Python HTML 客户端查询通过", page: "Python 取得目标网页，SDK 页面校验通过",
     failed: "辅助复核未通过", restricted: "复核时访问受限", unavailable: "辅助复核未完成",
+    blocked: "Python 访问受限，后续复核已停止", rate_pause: "站点已限流，本轮暂停复核",
+    credentials: "未配置检测账号", dependency: "复核所需的前置查询未通过",
     auth: "复核时未能确认登录状态", budget: "辅助复核达到时限",
   };
   const clock = new Intl.DateTimeFormat("zh-CN", {
@@ -41,8 +47,11 @@
   function state(item, row) {
     if (Date.now() - Date.parse(item.checkedAt) > row.interval * 180000) return "stale";
     const reason = outcome(item);
-    return ["client_restricted", "sample", "dependency"].includes(reason) ? reason : item.status;
+    if (item.status === "restricted" && item.outcome === "restricted") return reason;
+    if (item.status === "skipped" && ["sample", "dependency"].includes(reason)) return reason;
+    return item.status;
   }
+  const javaReason = item => restrictions[item.restriction] || reasons[outcome(item)];
   const latency = item => item.latencyMs == null ? "未发起调用" : item.latencyMs + " ms";
 
   function node(tag, text, className) {
@@ -70,12 +79,13 @@
       ["检测提交", "master@" + item.commit.slice(0, 7)],
       ["检测时间", time(item.checkedAt)],
       ["检测周期", period(row.interval)],
-      ["Java 结果", reasons[outcome(item)]],
-      ["调用耗时", latency(item)],
-      ["上次成功", time(item.lastSuccessAt)],
+      ["Java 结果", javaReason(item)],
+      ["Java 耗时", latency(item)],
+      ["Java 上次成功", time(item.lastSuccessAt)],
     ];
     if (item.failures) details.push(["连续失败", item.failures + " 轮"]);
-    if (item.review) details.push(["辅助复核", reviews[item.review]]);
+    if (item.review) details.push(["Python 复核", reviews[item.review]]);
+    if (item.reviewLatencyMs != null) details.push(["复核耗时", item.reviewLatencyMs + " ms"]);
     for (const [key, value] of details) fields.append(node("dt", key), node("dd", value));
     const close = node("button", "关闭", "jm-status-action");
     close.type = "button";
@@ -88,14 +98,17 @@
     const item = row[client];
     if (!item) return node("span", "不支持", "jm-status-muted");
     const status = state(item, row);
-    const button = node("button", labels[status], "jm-status-badge");
+    const title = status === "degraded" ? (item.review === "page" ? "网页可读" : "Python 通过") : labels[status];
+    const button = node("button", title, "jm-status-badge");
     button.type = "button";
     button.dataset.state = status;
     button.setAttribute("aria-haspopup", "dialog");
-    button.setAttribute("aria-label", name + " · " + clients[client] + " · " + labels[status] + "，查看详情");
-    button.title = time(item.checkedAt) + " · " + reasons[outcome(item)];
-    if (overview && item.latencyMs != null && status !== "stale") {
-      button.append(node("small", latency(item)));
+    button.setAttribute("aria-label", name + " · " + clients[client] + " · " + title + "，查看详情");
+    button.title = time(item.checkedAt) + " · Java " + javaReason(item)
+      + (item.review ? " · Python " + reviews[item.review] : "");
+    const duration = ["degraded", "review_failed"].includes(status) ? item.reviewLatencyMs : item.latencyMs;
+    if (overview && duration != null && status !== "stale") {
+      button.append(node("small", duration + " ms"));
     }
     button.addEventListener("click", () => showDetails(name, client, row));
     return button;
@@ -165,7 +178,7 @@
       const supported = rows.filter(row => row[client]);
       const good = supported.filter(row => state(row[client], row) === "ok").length;
       const box = node("div", null, "jm-status-total");
-      box.append(node("strong", title), node("span", good + " / " + supported.length + " 正常"));
+      box.append(node("strong", title), node("span", good + " / " + supported.length + " Java 正常"));
       const bar = node("div", null, "jm-status-bar");
       bar.setAttribute("aria-hidden", "true");
       const legend = node("div", null, "jm-status-legend");
@@ -182,7 +195,23 @@
       }
       box.append(bar, legend);
       if (snapshot.clientStops?.[client] === "restricted") {
-        box.append(node("span", "本轮站点访问受限，已停止后续查询。", "jm-status-stop"));
+        // 图片走独立 CDN，它的响应不能作为主站停止或恢复的依据。
+        const current = supported.filter(row => row !== snapshot.methods.fetchImageBytes)
+          .map(row => row[client]).filter(item => Date.parse(item.checkedAt) >= Date.parse(snapshot.startedAt));
+        const limit = current.find(item => item.restriction && item.outcome === "restricted");
+        let message = "本轮 Java 站点查询已停止" + (limit ? "（" + restrictions[limit.restriction] + "）" : "") + "。";
+        const checked = current.filter(item => item.reviewLatencyMs != null);
+        if (checked.length) {
+          const passed = checked.filter(item => ["python", "page"].includes(item.review)).length;
+          message += "Python 已复核 " + checked.length + " 项，" + passed + " 项通过。";
+          const blocked = checked.find(item => restrictions[item.review]);
+          if (blocked) message += "Python 复核也受限（" + restrictions[blocked.review] + "）。";
+        } else if (current.some(item => item.review === "rate_pause")) {
+          message += "已按限流要求暂停复核。";
+        } else if (current.some(item => item.review === "unavailable")) {
+          message += "Python 复核未完成。";
+        }
+        box.append(node("span", message, "jm-status-stop"));
       }
       totals.append(box);
     }

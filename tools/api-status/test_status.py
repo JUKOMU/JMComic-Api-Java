@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import monitor
-from status import (ACCOUNT, CLIENTS, HEAVY, PUBLIC, due_intervals, due_methods, merge,
+from status import (ACCOUNT, CLIENTS, HEAVY, PUBLIC, attach_review, due_intervals, due_methods, merge,
                     merge_result, observations, timestamp)
 
 START = datetime(2027, 1, 2, 15, 37, tzinfo=UTC)
@@ -96,18 +96,98 @@ class StatusTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             observations(raw, "html", {ACCOUNT}, START)
 
-    def test_blocked_client_does_not_invoke_python(self):
-        raw = {"results": {"getLatest": {"outcome": "restricted", "checkedAt": timestamp(START), "latencyMs": 86},
-                           "fetchImageBytes": {"outcome": "ok", "checkedAt": timestamp(START), "latencyMs": 50}},
-               "stop": "restricted"}
-        with patch("monitor.subprocess.run") as run:
-            monitor.review_html(raw)
-            run.assert_not_called()
+    def test_blocked_first_page_reviews_due_items_without_rechecking_successes(self):
+        raw = {
+            "results": {
+                "getLatest": {"outcome": "restricted", "restriction": "challenge",
+                              "checkedAt": timestamp(START), "latencyMs": 96},
+                "fetchImageBytes": {"outcome": "ok", "checkedAt": timestamp(START), "latencyMs": 253},
+            },
+            "stop": "restricted", "siteRestriction": "challenge",
+            "samples": {"site": "example.invalid", "albums": "1,2,3"},
+        }
+        with patch.dict(os.environ, {"JM_USERNAME": "tester", "JM_PASSWORD": "test-value"}), \
+                patch("monitor.java_probe", side_effect=[report("api", ALL, START), raw]), \
+                patch("monitor.subprocess.run") as run:
+            run.return_value.stdout = json.dumps({
+                "getLatest": {"review": "python", "reviewLatencyMs": 143, "message": "private-data"},
+                "getNovelList": {"review": "page", "reviewLatencyMs": 354},
+                "getPhoto": {"review": "failed", "reviewLatencyMs": 77},
+                "login": {"review": "python", "reviewLatencyMs": 120},
+            })
+            delta = monitor.collect({}, START, 1, "fix", "v2.1.0")
+            run.assert_called_once()
+            request = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual(request["public"][0], "getLatest")
+        self.assertEqual(set(request["public"] + request["account"]),
+                         set(due_methods("html", ALL)) - {"fetchImageBytes"})
+        self.assertIn("login", request["account"])
+        self.assertEqual(request["samples"]["loginSite"], "example.invalid")
+        self.assertTrue(request["requirePublicSuccess"])
+        self.assertNotIn("test-value", json.dumps(request))
+        self.assertNotIn("private-data", json.dumps(delta))
+        self.assertNotIn("example.invalid", json.dumps(delta))
+        methods = merge({}, delta)["methods"]
+        latest = methods["getLatest"]["html"]
+        self.assertEqual((latest["outcome"], latest["status"], latest["restriction"]),
+                         ("restricted", "degraded", "challenge"))
+        self.assertEqual((latest["latencyMs"], latest["reviewLatencyMs"]), (96, 143))
+        self.assertIsNone(latest["lastSuccessAt"])
+        self.assertEqual(methods["getNovelList"]["html"]["status"], "degraded")
+        self.assertEqual(methods["getPhoto"]["html"]["status"], "review_failed")
+        self.assertNotIn("latencyMs", methods["getPhoto"]["html"])
+        self.assertEqual(methods["login"]["html"]["outcome"], "client_restricted")
+        self.assertEqual(methods["fetchImageBytes"]["html"]["status"], "ok")
+
+    def test_rate_limit_does_not_start_more_site_requests(self):
+        for source in ("site", "method"):
+            with self.subTest(source=source), patch("monitor.subprocess.run") as run:
+                latest = {"outcome": "restricted", "checkedAt": timestamp(START), "latencyMs": 86}
+                raw = {"results": {"getLatest": latest}, "stop": "restricted", "samples": {"site": "example.invalid"}}
+                if source == "site":
+                    raw["siteRestriction"] = "rate_limited"
+                else:
+                    latest["restriction"] = "rate_limited"
+                data = observations(raw, "html", {PUBLIC}, START)
+                monitor.review_html(raw, data)
+                run.assert_not_called()
+                self.assertEqual(data["getLatest"]["review"], "rate_pause")
+
+    def test_cdn_rate_limit_does_not_stop_public_review_or_retry_rejected_login(self):
+        raw = report("html", {PUBLIC, HEAVY}, START)
+        raw["samples"]["site"] = "example.invalid"
+        raw["results"]["getLatest"]["outcome"] = "network"
+        raw["results"]["fetchImageBytes"].update(outcome="restricted", restriction="rate_limited")
+        raw["results"]["login"] = {"outcome": "login_rejected", "checkedAt": timestamp(START)}
         data = observations(raw, "html", ALL, START)
-        self.assertEqual(data["getLatest"]["outcome"], "restricted")
-        self.assertEqual(data["getPhoto"]["outcome"], "client_restricted")
-        self.assertNotIn("latencyMs", data["getPhoto"])
-        self.assertEqual(data["fetchImageBytes"]["outcome"], "ok")
+        with patch.dict(os.environ, {"JM_USERNAME": "tester", "JM_PASSWORD": "test-value"}), \
+                patch("monitor.subprocess.run") as run:
+            run.return_value.stdout = '{"getLatest":{"review":"python"}}'
+            monitor.review_html(raw, data)
+        request = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual(request["public"], ["getLatest"])
+        self.assertFalse(request["account"])
+        self.assertNotIn("JM_PASSWORD", run.call_args.kwargs["env"])
+        self.assertNotIn("review", data["fetchImageBytes"])
+        self.assertNotIn("review", data["login"])
+
+    def test_public_only_review_never_receives_credentials_or_low_frequency_queries(self):
+        raw = {"stop": "restricted", "samples": {"site": "example.invalid"}, "results": {}}
+        data = observations(raw, "html", {PUBLIC}, START)
+        with patch.dict(os.environ, {"JM_USERNAME": "tester", "JM_PASSWORD": "test-value"}), \
+                patch("monitor.subprocess.run") as run:
+            run.return_value.stdout = "{}"
+            monitor.review_html(raw, data)
+        request = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual(set(request["public"]), set(due_methods("html", {PUBLIC})))
+        self.assertFalse(request["account"])
+        self.assertNotIn("JM_PASSWORD", run.call_args.kwargs["env"])
+        self.assertEqual(data["getPhoto"]["review"], "unavailable")
+
+    def test_review_rejects_raw_text_and_invalid_timings(self):
+        for value in ({"review": "private-data"}, {"review": "page", "reviewLatencyMs": -1}):
+            with self.assertRaises(ValueError):
+                attach_review({"outcome": "client_restricted"}, value)
 
     def test_client_stop_only_describes_current_run(self):
         blocked = {"results": {"getLatest": {"outcome": "restricted", "checkedAt": timestamp(START),

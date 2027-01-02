@@ -8,8 +8,8 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 
-from status import (ACCOUNT, BEIJING, CLIENTS, FAILURES, HEAVY, METHODS, due_intervals,
-                    merge, observations, timestamp)
+from status import (ACCOUNT, BEIJING, CLIENTS, HEAVY, METHODS, REVIEWABLE, attach_review,
+                    due_intervals, merge, observations, timestamp)
 
 HERE = Path(__file__).resolve().parent
 
@@ -40,21 +40,44 @@ def java_probe(client, intervals):
         return {"results": {}, "stop": "runner"}
 
 
-def review_html(report):
-    if report.get("stop") in {"restricted", "initialization", "runner"}:
-        return
-    results = report["results"]
-    logged_in = results.get("login", {}).get("outcome") == "ok"
-    request = {"public": [], "account": [], "samples": report["samples"]}
+def review_html(report, results):
+    """按本轮到期项复核，包括站点受限后 Java 尚未执行的查询。"""
+    samples = report.get("samples", {}).copy()
+    login = results.get("login", {}).get("outcome")
+    can_login = login in {"ok", "network", "client_restricted"} and report.get("stop") != "auth"
+    credentials = bool(os.getenv("JM_USERNAME") and os.getenv("JM_PASSWORD"))
+    # 目录的首次成功可能保留在方法结果中，后续取样遇到的限流仍对整个站点生效。
+    rate_limited = report.get("siteRestriction") == "rate_limited" or any(
+        name != "fetchImageBytes" and item.get("restriction") == "rate_limited"
+        for name, item in results.items())
+    if login == "client_restricted" and samples.get("site"):
+        # Java 尚未发出登录请求。仅允许使用 SDK 本轮选定的站点，并由 Python 先确认公开查询可用。
+        samples["loginSite"] = samples["site"]
+    request = {"public": [], "account": [], "samples": samples}
     for name, result in results.items():
-        if result["outcome"] not in FAILURES:
+        if result["outcome"] not in REVIEWABLE:
             continue
-        if name == "login" and result["outcome"] != "network":
+        if name == "fetchImageBytes" and result["outcome"] == "restricted":
             continue
-        account = METHODS[name][1] == ACCOUNT or (logged_in and name.startswith("getCreator"))
-        if account and report.get("stop") == "auth":
+        if name != "fetchImageBytes" and rate_limited:
+            attach_review(result, {"review": "rate_pause"})
+            continue
+        if not samples.get("site"):
+            attach_review(result, {"review": "unavailable"})
+            continue
+        account = METHODS[name][1] == ACCOUNT or (
+            name.startswith("getCreator") and can_login and credentials)
+        if account and not can_login:
+            continue
+        if account and not credentials:
+            attach_review(result, {"review": "credentials"})
             continue
         request["account" if account else "public"].append(name)
+    # 首个站点请求受限时先复核该入口，避免 Python 也受限时继续整轮查询。
+    if "getLatest" in request["public"]:
+        request["public"].remove("getLatest")
+        request["public"].insert(0, "getLatest")
+    request["requirePublicSuccess"] = login == "client_restricted"
     methods = request["public"] + request["account"]
     if not methods:
         return
@@ -69,7 +92,7 @@ def review_html(report):
         print("::warning::Python 辅助复核未完成，已保留 Java 原生结果")
         reviews = {}
     for name in methods:
-        results[name]["review"] = reviews.get(name, "unavailable")
+        attach_review(results[name], reviews.get(name, {"review": "unavailable"}))
 
 
 def collect(previous, now, run_id, commit, version, force=False):
@@ -80,9 +103,10 @@ def collect(previous, now, run_id, commit, version, force=False):
     }
     for client in CLIENTS:
         report = java_probe(client, intervals)
+        current = observations(report, client, intervals, datetime.now(UTC))
         if client == "html":
-            review_html(report)
-        sample["results"][client] = observations(report, client, intervals, datetime.now(UTC))
+            review_html(report, current)
+        sample["results"][client] = current
         # 只汇总本轮中止原因，不能从快照内不同周期的旧观测推断当前客户端状态。
         if report.get("stop"):
             sample["clientStops"][client] = report["stop"]

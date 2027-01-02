@@ -19,7 +19,9 @@
 :is(.jm-status, [data-jm-methods]) :is([data-state="degraded"], [data-state="pending"]) {
   --jm-color: var(--jm-warn);
 }
-:is(.jm-status, [data-jm-methods]) [data-state="failed"] { --jm-color: var(--jm-failed); }
+:is(.jm-status, [data-jm-methods]) :is([data-state="failed"], [data-state="review_failed"]) {
+  --jm-color: var(--jm-failed);
+}
 :is(.jm-status, [data-jm-methods]) :is([data-state="restricted"], [data-state="client_restricted"]) {
   --jm-color: var(--jm-limited);
 }

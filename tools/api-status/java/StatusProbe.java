@@ -30,12 +30,13 @@ import java.util.function.Supplier;
  * results 仅含固定原因码，samples 只供本轮网页复核使用。
  */
 public final class StatusProbe {
-    record Result(String outcome, String checkedAt, Long latencyMs) {}
+    record Result(String outcome, String checkedAt, Long latencyMs, String restriction) {}
 
     final Map<String, Result> results = new LinkedHashMap<>();
     final Map<String, String> samples = new LinkedHashMap<>();
     private final long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(4);
     private String stop;
+    private String restriction;
     private boolean measuring;
     private boolean signedIn;
 
@@ -57,6 +58,7 @@ public final class StatusProbe {
         report.put("results", probe.results);
         report.put("samples", probe.samples);
         report.put("stop", probe.stop);
+        report.put("siteRestriction", probe.restriction);
         System.out.println(new Gson().toJson(report));
     }
 
@@ -66,7 +68,7 @@ public final class StatusProbe {
                 .timeout(Duration.ofSeconds(12)).imageTimeout(Duration.ofSeconds(15))
                 .closeTimeoutMs(5000).build();
         OkHttpBuilder.HttpClientContext context = OkHttpBuilder.build(config);
-        // 在 SDK 的重试拦截器处理 403 之前识别受限响应，避免误作网络错误再复测。
+        // 在 SDK 将 403 转为网络异常前记录限制类型，调度器需要区分限流和客户端访问受限。
         OkHttpClient http = context.getClient().newBuilder()
                 .callTimeout(Duration.ofSeconds(20))
                 .addInterceptor(chain -> {
@@ -76,7 +78,8 @@ public final class StatusProbe {
                     var url = chain.request().url();
                     if (measuring && type == ClientType.HTML && url.isHttps()
                             && !url.toString().equals(samples.get("image"))) {
-                        // 复核沿用 SDK 本轮选择的站点。账号只交给实际处理登录的站点。
+                        // 只把 SDK 选定的候选站点交给复核进程，不从响应或重定向中提取登录目标。
+                        context.getDomainManager().requireCandidateDomain(url.host());
                         samples.putIfAbsent("site", url.host());
                         if ("/login".equals(url.encodedPath()) && "POST".equals(chain.request().method())) {
                             samples.put("loginSite", url.host());
@@ -84,7 +87,9 @@ public final class StatusProbe {
                     }
                     Response response = chain.proceed(chain.request());
                     try {
-                        if (measuring && restricted(response)) {
+                        String limit = measuring ? restrictionOf(response) : null;
+                        if (limit != null) {
+                            restriction = limit;
                             stop = "restricted";
                             throw new IOException("Access restricted");
                         }
@@ -99,16 +104,16 @@ public final class StatusProbe {
                 : new JmHtmlClient(config, http, context.getCookieManager(), context.getDomainManager());
     }
 
-    private static boolean restricted(Response response) throws IOException {
-        if (response.code() == 403 || response.code() == 429
-                || "challenge".equalsIgnoreCase(response.header("cf-mitigated"))) {
-            return true;
+    private static String restrictionOf(Response response) throws IOException {
+        if (response.code() == 429) return "rate_limited";
+        if ("challenge".equalsIgnoreCase(response.header("cf-mitigated"))) return "challenge";
+        if (response.header("Content-Type", "").startsWith("text/html")) {
+            String prefix = response.peekBody(8192).string();
+            if (prefix.contains("<title>Just a moment...</title>") || prefix.contains("window._cf_chl_opt")) {
+                return "challenge";
+            }
         }
-        if (!response.header("Content-Type", "").startsWith("text/html")) {
-            return false;
-        }
-        String prefix = response.peekBody(8192).string();
-        return prefix.contains("<title>Just a moment...</title>") || prefix.contains("window._cf_chl_opt");
+        return response.code() == 403 ? "forbidden" : null;
     }
 
     boolean stopped() {
@@ -120,7 +125,7 @@ public final class StatusProbe {
 
     void skip(String method, String reason) {
         if (!stopped()) {
-            results.put(method, new Result(reason, Instant.now().toString(), null));
+            results.put(method, new Result(reason, Instant.now().toString(), null, null));
         }
     }
 
@@ -176,15 +181,14 @@ public final class StatusProbe {
         } catch (JmComicException e) {
             outcome = "response";
         }
-        if (stop != null) {
-            outcome = stop;
-            // 固定 CDN 的限制仅适用于图片请求，后续站点查询不使用该域名。
-            if ("fetchImageBytes".equals(method) && "restricted".equals(stop)) {
-                stop = null;
-            }
-        }
+        if (stop != null) outcome = stop;
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-        results.put(method, new Result(outcome, Instant.now().toString(), elapsed));
+        results.put(method, new Result(outcome, Instant.now().toString(), elapsed, restriction));
+        // 固定 CDN 的限制仅适用于图片请求，后续站点查询不使用该域名。
+        if ("fetchImageBytes".equals(method) && "restricted".equals(stop)) {
+            stop = null;
+            restriction = null;
+        }
         if ("login".equals(method)) signedIn = "ok".equals(outcome);
         return "ok".equals(outcome) ? value : null;
     }
