@@ -20,7 +20,16 @@
   --jm-color: var(--jm-warn);
 }
 :is(.jm-status, [data-jm-methods]) [data-state="failed"] { --jm-color: var(--jm-failed); }
-:is(.jm-status, [data-jm-methods]) [data-state="restricted"] { --jm-color: var(--jm-limited); }
+:is(.jm-status, [data-jm-methods]) :is([data-state="restricted"], [data-state="client_restricted"]) {
+  --jm-color: var(--jm-limited);
+}
+
+.jm-status-stop {
+  grid-column: 1 / -1;
+  margin-top: .45rem;
+  color: var(--jm-limited);
+  font-size: .65rem;
+}
 
 .jm-status-note, .jm-status-muted, .jm-status-results td > small {
   color: var(--md-default-fg-color--light);

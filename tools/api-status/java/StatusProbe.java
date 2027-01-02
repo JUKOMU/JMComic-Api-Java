@@ -73,8 +73,9 @@ public final class StatusProbe {
                     if (measuring && stopped()) {
                         throw new IOException("Probe stopped");
                     }
-                    if (measuring && type == ClientType.HTML && chain.request().url().isHttps()) {
-                        var url = chain.request().url();
+                    var url = chain.request().url();
+                    if (measuring && type == ClientType.HTML && url.isHttps()
+                            && !url.toString().equals(samples.get("image"))) {
                         // 复核沿用 SDK 本轮选择的站点。账号只交给实际处理登录的站点。
                         samples.putIfAbsent("site", url.host());
                         if ("/login".equals(url.encodedPath()) && "POST".equals(chain.request().method())) {
@@ -123,8 +124,30 @@ public final class StatusProbe {
         }
     }
 
+    /**
+     * 每个方法每轮只保留一条记录及对应复核样本。后续目录查询不能覆盖已有成功，
+     * 所有样本都未通过时优先保留实际调用错误，避免把网络或解析异常误报成样本失效。
+     */
+    <T> T candidate(String method, String id, Supplier<T> request, Predicate<T> valid) {
+        if (stopped()) return null;
+        Result previous = results.get(method);
+        T value = check(method, request, valid);
+        Result current = results.get(method);
+        if (previous != null && ("ok".equals(previous.outcome())
+                || ("sample".equals(current.outcome()) && !"sample".equals(previous.outcome())))) {
+            results.put(method, previous);
+        } else if (current != null) {
+            samples.put(method, id);
+        }
+        return value;
+    }
+
     /** 依赖项只能使用通过业务校验的数据。SDK 抛出的正文、URL 和原始异常均不进入报告。 */
     <T> T check(String method, Supplier<T> request, Predicate<T> valid) {
+        return check(method, request, valid, "invalid");
+    }
+
+    <T> T check(String method, Supplier<T> request, Predicate<T> valid, String invalidReason) {
         if (stopped()) {
             return null;
         }
@@ -133,7 +156,11 @@ public final class StatusProbe {
         String outcome;
         try {
             value = request.get();
-            outcome = value != null && valid.test(value) ? "ok" : "invalid";
+            if (value == null) {
+                outcome = "invalid";
+            } else {
+                outcome = valid.test(value) ? "ok" : invalidReason;
+            }
         } catch (ResourceNotFoundException e) {
             outcome = "sample";
         } catch (NetworkException e) {
@@ -151,6 +178,10 @@ public final class StatusProbe {
         }
         if (stop != null) {
             outcome = stop;
+            // 固定 CDN 的限制仅适用于图片请求，后续站点查询不使用该域名。
+            if ("fetchImageBytes".equals(method) && "restricted".equals(stop)) {
+                stop = null;
+            }
         }
         long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         results.put(method, new Result(outcome, Instant.now().toString(), elapsed));

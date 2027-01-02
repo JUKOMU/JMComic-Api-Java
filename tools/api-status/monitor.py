@@ -76,13 +76,16 @@ def collect(previous, now, run_id, commit, version, force=False):
     intervals = due_intervals(previous, now, force)
     sample = {
         "schemaVersion": 1, "runId": run_id, "startedAt": timestamp(now),
-        "commit": commit, "version": version, "results": {},
+        "commit": commit, "version": version, "results": {}, "clientStops": {},
     }
     for client in CLIENTS:
         report = java_probe(client, intervals)
         if client == "html":
             review_html(report)
         sample["results"][client] = observations(report, client, intervals, datetime.now(UTC))
+        # 只汇总本轮中止原因，不能从快照内不同周期的旧观测推断当前客户端状态。
+        if report.get("stop"):
+            sample["clientStops"][client] = report["stop"]
     return sample
 
 

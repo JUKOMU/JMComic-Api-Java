@@ -5,11 +5,18 @@ import io.github.jukomu.jmcomic.api.enums.OrderBy;
 import io.github.jukomu.jmcomic.api.enums.TimeOption;
 import io.github.jukomu.jmcomic.api.model.*;
 import io.github.jukomu.jmcomic.core.client.AbstractJmClient;
+import io.github.jukomu.jmcomic.core.constant.JmConstants;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 /** 只调用已确认的查询和登录方法。先取公开样本再登录，避免把阅读样本写入账号历史。 */
 final class Checks {
+    private static final List<String> ALBUM_IDS = List.of("295852", "1064000", "628439");
+    // 与 JQ-Viewer 的图片线路测速共用固定样本，图片检测不依赖站点的列表、目录或阅读页。
+    private static final JmImage IMAGE = new JmImage("1064001", String.valueOf(JmConstants.SCRAMBLE_220980),
+            "00001.webp", "https://cdn-msp2.jmdanjonproxy.vip/media/photos/1064001/00001.webp", "", 1);
+
     private final StatusProbe probe;
     private final AbstractJmClient client;
     private final JmNovelClient novels;
@@ -25,7 +32,11 @@ final class Checks {
     }
 
     void run(boolean account, boolean heavy) {
-        String album = comics(heavy);
+        if (heavy) {
+            probe.samples.put("image", IMAGE.getDownloadUrl());
+            probe.check("fetchImageBytes", () -> client.fetchImageBytes(IMAGE), bytes -> bytes.length > 0);
+        }
+        String album = comics();
         discovery();
         novels();
         if (heavy) {
@@ -40,50 +51,46 @@ final class Checks {
         }
     }
 
-    private String comics(boolean heavy) {
-        JmSearchPage latest = probe.check("getLatest", () -> client.getLatest(1), Checks::albumPage);
-        JmSearchPage category = probe.check("getCategories", () -> client.getCategories(
+    private String comics() {
+        probe.check("getLatest", () -> client.getLatest(1), Checks::albumPage);
+        probe.check("getCategories", () -> client.getCategories(
                 new SearchQuery.Builder().time(TimeOption.MONTH).orderBy(OrderBy.MOST_VIEWED).build()),
                 Checks::albumPage);
         probe.check("search", () -> client.search(new SearchQuery.Builder().text("中文").build()), Checks::albumPage);
-        JmSearchPage source = latest == null ? category : latest;
-        String albumId = source == null ? null : source.content().get(0).id();
-        if (albumId == null) {
-            probe.skip("getAlbum", "dependency");
-            probe.skip("getComments", "dependency");
-            if (heavy && api) probe.skip("getAlbumDownloadInfo", "dependency");
-        } else {
-            probe.samples.put("album", albumId);
-            probe.check("getComments", () -> client.getComments(ForumQuery.album(albumId).build()),
-                    page -> page.total() >= 0 && page.list() != null);
-            if (heavy && api) {
-                probe.check("getAlbumDownloadInfo", () -> client.getAlbumDownloadInfo(albumId),
-                        info -> text(info.title()) && text(info.downloadUrl()));
+
+        String selected = null;
+        boolean comments = false;
+        boolean read = false;
+        boolean photo = false;
+        for (String albumId : ALBUM_IDS) {
+            if (probe.stopped() || (comments && read && photo)) break;
+            if (!comments) {
+                comments = probe.candidate("getComments", albumId,
+                        () -> client.getComments(ForumQuery.album(albumId).build()),
+                        page -> page.total() >= 0 && page.list() != null) != null;
+            }
+            if (read && photo) continue;
+            // 系列作品的章节 ID 与作品 ID 不同。仅为尚未成功的阅读查询取下一本的目录。
+            JmAlbum album = probe.candidate("getAlbum", albumId, () -> client.getAlbum(albumId),
+                    a -> albumId.equals(a.id()) && text(a.title()) && populated(a.photoMetas())
+                            && id(a.photoMetas().get(0).id()));
+            if (album == null) continue;
+            if (selected == null) selected = albumId;
+            String photoId = album.photoMetas().get(0).id();
+            if (!read) {
+                read = probe.candidate("getComicRead", photoId, () -> client.getComicRead(photoId),
+                        a -> photoId.equals(a.id()) && populated(a.images())) != null;
+            }
+            if (!photo) {
+                photo = probe.candidate("getPhoto", photoId, () -> client.getPhoto(photoId),
+                        p -> photoId.equals(p.id()) && populated(p.images())) != null;
             }
         }
-        JmAlbum album = albumId == null ? null : probe.check("getAlbum", () -> client.getAlbum(albumId),
-                a -> albumId.equals(a.id()) && text(a.title()) && populated(a.photoMetas()));
-        String photoId = album == null ? null : album.photoMetas().get(0).id();
-        JmPhoto photo = null;
-        if (id(photoId)) {
-            probe.samples.put("photo", photoId);
-            probe.check("getComicRead", () -> client.getComicRead(photoId),
-                    a -> photoId.equals(a.id()) && populated(a.images()));
-            photo = probe.check("getPhoto", () -> client.getPhoto(photoId),
-                    p -> photoId.equals(p.id()) && populated(p.images()));
-        } else {
+        if (selected == null) {
             probe.skip("getComicRead", "dependency");
             probe.skip("getPhoto", "dependency");
         }
-        if (heavy) {
-            if (photo == null) {
-                probe.skip("fetchImageBytes", "dependency");
-            } else {
-                JmImage first = photo.images().get(0);
-                probe.check("fetchImageBytes", () -> client.fetchImageBytes(first), bytes -> bytes.length > 0);
-            }
-        }
-        return albumId;
+        return selected == null ? ALBUM_IDS.get(0) : selected;
     }
 
     private void discovery() {
@@ -179,7 +186,8 @@ final class Checks {
                 u -> text(u.username()) && (!api || text(u.uid())));
         if (login == null) return;
         String uid = login.uid();
-        probe.check("getUserProfile", () -> client.getUserProfile(uid), p -> text(p.username()));
+        probe.check("getUserProfile", () -> client.getUserProfile(uid),
+                p -> api ? hasProfileData(p) : text(p.username()), api ? "profile_empty" : "invalid");
         FavoriteQuery query = new FavoriteQuery.Builder().build();
         probe.check("getFavorites", () -> client.getFavorites(query),
                 p -> p.content() != null && p.currentPage() == 1 && p.totalItems() >= 0);
@@ -214,6 +222,14 @@ final class Checks {
             probe.check("filterDailyCheckInList", () -> client.filterDailyCheckInList(year),
                     months -> months.stream().allMatch(m -> text(m.month())));
         }
+    }
+
+    /** 移动端的编辑资料接口不提供用户名和邮箱，各项资料均可选填。 */
+    static boolean hasProfileData(JmUserProfile p) {
+        return Stream.of(p.nickname(), p.lastName(), p.firstName(), p.birthday(), p.relations(), p.sexuality(),
+                p.website(), p.birthPlace(), p.city(), p.country(), p.occupation(), p.company(), p.school(),
+                p.aboutMe(), p.infoHere(), p.collections(), p.ideal(), p.erogenic(), p.favorite(), p.hate())
+                .anyMatch(Checks::text);
     }
 
     static boolean albumPage(JmSearchPage page) {

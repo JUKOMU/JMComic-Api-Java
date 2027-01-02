@@ -10,7 +10,7 @@ BEIJING = timezone(timedelta(hours=8))
 # 方法名与文档、Java 检测项共用。查询用的 POST 可以纳入，写操作不在清单里。
 GROUPS = (
     ("漫画", PUBLIC, "getAlbum getComicRead getPhoto search getCategories getComments"),
-    ("漫画", HEAVY, "getCategoriesList getAlbumDownloadInfo fetchImageBytes"),
+    ("漫画", HEAVY, "getCategoriesList fetchImageBytes"),
     ("发现", PUBLIC, "getHotTags getLatest getRandomRecommend getPromote getPromoteList "
                     "getSerialization getWeeklyPicksList getWeeklyPicksDetail"),
     ("小说", PUBLIC, "getNovelList getNovelDetail getNovelChapter searchNovels"),
@@ -22,11 +22,11 @@ GROUPS = (
     ("签到", ACCOUNT, "getDailyCheckInStatus getDailyCheckInOptions filterDailyCheckInList"),
 )
 METHODS = {name: (group, interval) for group, interval, names in GROUPS for name in names.split()}
-API_ONLY = {"getAlbumDownloadInfo", "getTagsFavorite", "getRandomRecommend",
-            "getNotifications", "getUnreadCount"}
+API_ONLY = {"getTagsFavorite", "getRandomRecommend", "getNotifications", "getUnreadCount"}
 FAILURES = {"network", "response", "parse", "invalid"}
 STOP_REASONS = {"restricted", "initialization", "budget", "runner", "auth"}
-SKIPS = {"credentials", "login_failed", "dependency", "sample", "login_rejected"}
+SKIPS = {"credentials", "login_failed", "dependency", "sample", "login_rejected",
+         "client_restricted", "profile_empty"}
 OUTCOMES = {"ok"} | FAILURES | STOP_REASONS | SKIPS
 REVIEWS = {"python", "page", "failed", "restricted", "unavailable", "auth", "budget"}
 
@@ -72,7 +72,8 @@ def observations(report, client, intervals, now):
     for name in due_methods(client, intervals):
         entry = results.get(name)
         if entry is None:
-            reason = stop
+            # 只有确实收到限制响应的请求才记为 restricted，未执行项不能算作独立失败。
+            reason = "client_restricted" if stop == "restricted" else stop
             if not reason and METHODS[name][1] == ACCOUNT and name != "login" and login not in (None, "ok"):
                 reason = "credentials" if login == "credentials" else "login_failed"
             if not reason:
@@ -112,8 +113,8 @@ def merge_result(old, sample, commit, interval):
             status = "degraded"
         else:
             status = "failed" if failures >= 2 else "pending"
-    elif outcome == "restricted":
-        status = "restricted"
+    elif outcome in {"restricted", "client_restricted", "sample", "dependency", "profile_empty"}:
+        status = outcome
     else:
         status = "skipped"
     return {**sample, "status": status, "lastSuccessAt": last_success, "failures": failures, "commit": commit}

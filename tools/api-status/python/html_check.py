@@ -21,8 +21,9 @@ class ReviewClient(JmHtmlClient):
 
     def raise_if_resp_should_retry(self, resp, is_image, **kwargs):
         if (resp.status_code in (403, 429) or resp.headers.get("cf-mitigated") == "challenge"
-                or (not is_image and ("window._cf_chl_opt" in resp.text[:8192]
-                                     or "<title>Just a moment...</title>" in resp.text[:8192]))):
+                or (not is_image and not resp.headers.get("content-type", "").startswith("image/")
+                    and ("window._cf_chl_opt" in resp.text[:8192]
+                         or "<title>Just a moment...</title>" in resp.text[:8192]))):
             self.restricted = True
             raise OSError("Access restricted")
         return super().raise_if_resp_should_retry(resp, is_image, **kwargs)
@@ -38,14 +39,16 @@ def native(client, method, samples):
     """仅使用 Python HTML 客户端真正支持、且查询语义相同的方法。"""
     match method:
         case "getAlbum":
-            album = client.get_album_detail(samples["album"])
-            return album.album_id == samples["album"] and bool(album.name)
+            album = client.get_album_detail(samples[method])
+            return album.album_id == samples[method] and bool(album.name)
         case "getPhoto":
-            photo = client.get_photo_detail(samples["photo"], fetch_album=False)
-            return photo.photo_id == samples["photo"] and len(photo) > 0
+            photo = client.get_photo_detail(samples[method], fetch_album=False)
+            return photo.photo_id == samples[method] and len(photo) > 0
         case "fetchImageBytes":
-            photo = client.get_photo_detail(samples["photo"], fetch_album=False)
-            return len(photo) > 0 and client.get_jm_image(photo[0].download_url).is_success
+            # 复核完全相同的固定 URL，不通过章节页重新选图或自动更换图床。
+            image = client.get(samples["image"], allow_redirects=False)
+            return (image.status_code == 200 and image.content[:4] == b"RIFF"
+                    and image.content[8:12] == b"WEBP" and len(image.content) > 12)
         case "getLatest":
             return len(client.latest(1)) > 0
         case "search":
@@ -53,7 +56,7 @@ def native(client, method, samples):
         case "getCategories":
             return len(client.categories_filter(1, "m", "0", "mv")) > 0
         case "getComments":
-            return client.album_pagination(samples["album"], need_total=False).content is not None
+            return client.album_pagination(samples[method], need_total=False).content is not None
         case "getHotTags":
             return bool(client.hot_tags())
         case "getSerialization":
@@ -80,7 +83,7 @@ def page_request(method, samples, username):
     user = quote(username, safe="")
     match method:
         case "getComicRead":
-            return "/photo/" + samples["photo"], samples["photo"]
+            return "/photo/" + samples[method], samples[method]
         case "getCategoriesList":
             return "/albums", ""
         case "getPromote":
@@ -167,20 +170,22 @@ def review(request):
             if monotonic() >= deadline:
                 reviews[method] = "budget"
                 continue
+            # 图床与主站独立。固定图片的访问限制不能中断其余主站查询的复核。
+            target = client_for(urlsplit(samples["image"]).hostname) if method == "fetchImageBytes" else client
             try:
                 if method == "login":
                     reviews[method] = "python"
                     continue
-                valid = native(client, method, samples)
+                valid = native(target, method, samples)
                 if valid is None:
-                    reviews[method] = check_page(client, method, samples, username)
+                    reviews[method] = check_page(target, method, samples, username)
                 else:
                     reviews[method] = "python" if valid else "failed"
             except AuthExpiredException:
                 reviews[method] = "auth"
                 return reviews
             except (JmcomicException, ValueError, KeyError, IndexError, OSError, subprocess.TimeoutExpired):
-                reviews[method] = "restricted" if client.restricted else "failed"
+                reviews[method] = "restricted" if target.restricted else "failed"
                 if client.restricted:
                     return reviews
     return reviews

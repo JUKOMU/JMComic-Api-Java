@@ -35,9 +35,9 @@ class StatusTest(unittest.TestCase):
     def test_read_only_scope_and_client_support(self):
         api = set(due_methods("api", ALL))
         html = set(due_methods("html", ALL))
-        self.assertEqual((len(api), len(html)), (41, 36))
-        self.assertEqual(api - html, {"getAlbumDownloadInfo", "getRandomRecommend", "getTagsFavorite",
-                                      "getNotifications", "getUnreadCount"})
+        self.assertEqual((len(api), len(html)), (40, 36))
+        self.assertEqual(api - html, {"getRandomRecommend", "getTagsFavorite", "getNotifications", "getUnreadCount"})
+        self.assertNotIn("getAlbumDownloadInfo", api)
         self.assertNotIn("doDailyCheckin", api)
         self.assertNotIn("toggleNovelLike", api)
 
@@ -53,8 +53,10 @@ class StatusTest(unittest.TestCase):
 
     def test_archive_does_not_recount_carried_results(self):
         first = merge({}, sample(START, ALL, "old"))
+        first["methods"]["getAlbumDownloadInfo"] = {"interval": HEAVY, "api": {"status": "pending"}}
         delta = sample(START + timedelta(minutes=30), {PUBLIC, ACCOUNT}, "new")
         latest = merge(first, delta)
+        self.assertNotIn("getAlbumDownloadInfo", latest["methods"])
         self.assertNotIn("fetchImageBytes", delta["results"]["api"])
         self.assertNotIn("html", latest["methods"]["getNotifications"])
         self.assertEqual(latest["methods"]["getCreatorWorks"], first["methods"]["getCreatorWorks"])
@@ -95,14 +97,42 @@ class StatusTest(unittest.TestCase):
             observations(raw, "html", {ACCOUNT}, START)
 
     def test_blocked_client_does_not_invoke_python(self):
-        raw = {"results": {"getAlbum": {"outcome": "network", "checkedAt": timestamp(START)}},
+        raw = {"results": {"getLatest": {"outcome": "restricted", "checkedAt": timestamp(START), "latencyMs": 86},
+                           "fetchImageBytes": {"outcome": "ok", "checkedAt": timestamp(START), "latencyMs": 50}},
                "stop": "restricted"}
         with patch("monitor.subprocess.run") as run:
             monitor.review_html(raw)
             run.assert_not_called()
         data = observations(raw, "html", ALL, START)
-        self.assertEqual(data["getAlbum"]["outcome"], "network")
-        self.assertEqual(data["getPhoto"]["outcome"], "restricted")
+        self.assertEqual(data["getLatest"]["outcome"], "restricted")
+        self.assertEqual(data["getPhoto"]["outcome"], "client_restricted")
+        self.assertNotIn("latencyMs", data["getPhoto"])
+        self.assertEqual(data["fetchImageBytes"]["outcome"], "ok")
+
+    def test_client_stop_only_describes_current_run(self):
+        blocked = {"results": {"getLatest": {"outcome": "restricted", "checkedAt": timestamp(START),
+                                              "latencyMs": 86}}, "stop": "restricted"}
+        with patch("monitor.java_probe", side_effect=[report("api", ALL, START), blocked]):
+            first = monitor.collect({}, START, 1, "first", "v2.1.0")
+        self.assertEqual(first["clientStops"], {"html": "restricted"})
+        old = merge({}, first)
+        later = START + timedelta(minutes=10)
+        with patch("monitor.java_probe", side_effect=lambda c, i: report(c, i, later)):
+            second = monitor.collect(old, later, 2, "next", "v2.1.0")
+        current = merge(old, second)
+        self.assertEqual(current["clientStops"], {})
+        self.assertEqual(current["methods"]["getLatest"]["html"]["status"], "ok")
+        self.assertEqual(current["methods"]["getCreatorWorks"]["html"]["status"], "client_restricted")
+
+    def test_inconclusive_results_preserve_last_success_without_counting_failures(self):
+        previous = {"lastSuccessAt": timestamp(START), "failures": 1}
+        for outcome in ("sample", "dependency", "client_restricted", "profile_empty"):
+            with self.subTest(outcome=outcome):
+                entry = {"outcome": outcome, "checkedAt": timestamp(START + timedelta(minutes=30))}
+                result = merge_result(previous, entry, "new", PUBLIC)
+                self.assertEqual(result["status"], outcome)
+                self.assertEqual(result["failures"], 0)
+                self.assertEqual(result["lastSuccessAt"], previous["lastSuccessAt"])
 
     def test_midnight_and_rerun_are_idempotent(self):
         with TemporaryDirectory() as tmp:

@@ -37,7 +37,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getCategories(SearchQuery query)` | `JmSearchPage` | 获取分类排行 |
 | `getCategoriesList()` | `JmCategoryList` | 获取分类列表 |
 | `fetchImageBytes(JmImage image)` | `byte[]` | 获取图片二进制数据 |
-| `getAlbumDownloadInfo(String albumId)` | `JmAlbumDownloadInfo` | 获取本子下载信息，仅移动端 |
+| `getAlbumDownloadInfo(String albumId)` | `JmAlbumDownloadInfo` | 获取整包下载信息，仅移动端保留此接口。需要手动输入验证码，不参与自动检测 |
 
 ## 用户与会话
 
@@ -45,7 +45,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 |------|----------|------|
 | `login(String, String)` | `JmUserInfo` | 登录，网页端返回的用户信息仅填充用户名 |
 | `logout()` | `void` | 登出 |
-| `getUserProfile(String uid)` | `JmUserProfile` | 获取当前用户资料，网页端忽略 `uid` |
+| `getUserProfile(String uid)` | `JmUserProfile` | 获取当前用户资料。移动端响应可不含用户名和邮箱，网页端忽略 `uid` |
 | `editUserProfile(String uid, Map)` | `JmUserProfile` | 编辑当前用户资料，网页端忽略 `uid` |
 
 ## 评论
