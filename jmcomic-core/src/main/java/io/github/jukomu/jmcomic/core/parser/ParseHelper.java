@@ -1,8 +1,8 @@
 package io.github.jukomu.jmcomic.core.parser;
 
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException;
+import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
-import org.jsoup.nodes.Entities;
 
 import java.util.Collections;
 import java.util.List;
@@ -74,17 +74,17 @@ public final class ParseHelper {
     }
 
     /**
-     * 将章节 HTML 转为纯文本。段落之间保留空行，行内换行保留一行，最后解码文本中的实体。
+     * 将完整章节 HTML 转为纯文本。Jsoup 解析时解码实体，wholeText 保留原有空白和 br 换行。
      */
     static String novelContentText(String content) {
-        String text = content
-                .replaceAll("(?i)</(?:div|h[1-6]|p|ul|ol|li|blockquote|pre|section|article|header|footer|" +
-                        "table|tr|td|th|dl|dt|dd|figure|figcaption|main|nav|aside|" +
-                        "details|summary|fieldset)>", "\n\n")
-                .replaceAll("(?i)<br\\s*/?>", "\n")
-                .replaceAll("(?i)<hr\\s*/?>", "\n\n")
-                .replaceAll("<[^>]+>", "");
-        return Entities.unescape(text).replaceAll("\n{3,}", "\n\n").trim();
+        Element body = Jsoup.parseBodyFragment(content).body();
+        body.select("hr").after("\n\n");
+        for (Element block : body.select("div, h1, h2, h3, h4, h5, h6, p, ul, ol, li, blockquote, pre, section, " +
+                "article, header, footer, table, tr, td, th, dl, dt, dd, figure, figcaption, main, nav, aside, " +
+                "details, summary, fieldset")) {
+            block.appendText("\n\n");
+        }
+        return body.wholeText().replaceAll("\n{3,}", "\n\n").trim();
     }
 
     /**

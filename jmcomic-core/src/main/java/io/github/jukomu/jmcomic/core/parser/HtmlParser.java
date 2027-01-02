@@ -44,8 +44,13 @@ public final class HtmlParser {
     private static final Pattern PATTERN_ALBUM_NUMBER = Pattern.compile("禁漫[车車]\\s*[:：]\\s*(?:JM)?\\s*(\\d+)");
     private static final Pattern PATTERN_EPISODE = Pattern.compile("^第\\s*(\\d+)\\s*[话話]");
     private static final Pattern PATTERN_CATEGORY_LINK = Pattern.compile("^/albums/([\\w-]+)(?:/sub/([\\w-]+))?/?(?:[?#].*)?$");
-    private static final Pattern PATTERN_NOVEL_CONTENT = Pattern.compile(
-            "(?is)<div\\b[^>]*\\sid\\s*=\\s*['\"]ncc([12])['\"][^>]*>(.*?)</div\\s*>");
+    // 只统计完整的 div 标签。分段处被截断的标签不能吞掉紧随其后的容器闭合标签。
+    private static final Pattern PATTERN_NOVEL_DIV = Pattern.compile(
+            "(?i)<(/?)div(?=[\\s>])(?:[^<>\"']++|\"[^\"<]*+\"|'[^'<]*+')*+>");
+    private static final Pattern PATTERN_NOVEL_PART_ID = Pattern.compile(
+            "(?i)\\sid\\s*=\\s*['\"]ncc([12])['\"]");
+    private static final Pattern PATTERN_NOVEL_GAP = Pattern.compile(
+            "(?i)\\s*(?:$|<div\\s+[^<>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bgroup-notice\\b)");
     private static final Pattern PATTERN_COMMENT_LEVEL = Pattern.compile("Lv\\.\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PATTERN_SEARCH_PAGE_TOTAL = Pattern.compile("共\\s*(\\d+|\\d{1,3}(?:,\\d{3})+)\\s*部");
     private static final Pattern PATTERN_PUBLISH_DATE = Pattern.compile("上架日期\\s*[:：]\\s*(\\d{4}-\\d{2}-\\d{2})");
@@ -746,18 +751,46 @@ public final class HtmlParser {
 
     /**
      * 网页在两段原文之间插入广告，切分位置可能位于标签属性或 HTML 实体中。
-     * 直接拼接两段源码，避免 DOM 自动补齐标签时吞掉正文或混入广告。
+     * 按 div 嵌套层级定位容器的闭合标签，直接拼接源码，避免 DOM 自动补齐标签或混入广告。
      */
     private static String extractNovelContent(String html) {
-        Matcher part = PATTERN_NOVEL_CONTENT.matcher(html);
-        if (!part.find() || !"1".equals(part.group(1))) {
-            throw new ParseResponseException("小说章节缺少正文起始部分");
+        Matcher div = PATTERN_NOVEL_DIV.matcher(html);
+        findNovelPart(div, "1");
+        int start = div.end();
+        findNovelPart(div, "2");
+        int end = novelContentEnd(html, start, div.start());
+        // 正文中的 div 也可能跨段，拼回原文后再匹配第二段的闭合标签。
+        String joined = html.substring(start, end) + html.substring(div.end());
+        return joined.substring(0, novelContentEnd(joined, 0, joined.length()));
+    }
+
+    private static void findNovelPart(Matcher div, String expected) {
+        while (div.find()) {
+            Matcher id = PATTERN_NOVEL_PART_ID.matcher(div.group());
+            if (id.find()) {
+                if (expected.equals(id.group(1))) {
+                    return;
+                }
+                break;
+            }
         }
-        String first = part.group(2);
-        if (!part.find() || !"2".equals(part.group(1))) {
-            throw new ParseResponseException("小说章节正文不完整");
+        throw new ParseResponseException("1".equals(expected) ? "小说章节缺少正文起始部分" : "小说章节正文不完整");
+    }
+
+    private static int novelContentEnd(String html, int start, int limit) {
+        Matcher div = PATTERN_NOVEL_DIV.matcher(html).region(start, limit);
+        int depth = 1;
+        while (div.find()) {
+            if (div.group(1).isEmpty()) {
+                depth++;
+            } else if (--depth == 0) {
+                return div.start();
+            } else if (limit < html.length() && PATTERN_NOVEL_GAP.matcher(html).region(div.end(), limit).lookingAt()) {
+                // 切分点在正文 div 内部，第一段的结束位置紧邻广告或第二段。
+                return div.start();
+            }
         }
-        return first + part.group(2);
+        throw new ParseResponseException("小说章节正文不完整");
     }
 
     /**
