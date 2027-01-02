@@ -30,12 +30,14 @@
 
 ### 功能分类
 
+以下列出整个库的功能。各客户端的支持范围见[接口文档](docs/sources/api/jmclient.md)。
+
 **漫画**
-* `本子详情 — 获取包含章节元数据、标签、作者等完整信息`
+* `本子详情 — 获取章节元数据、标签、作者等信息`
 * `章节阅读 — 获取章节内所有图片及下载URL`
-* `搜索本子 — 支持关键词、分类、排序、时间范围等多维度筛选`
+* `搜索本子 — 按关键词、排序和时间范围筛选，网页端还可指定分类`
 * `分类排行 — 按分类获取排行列表`
-* `分类列表 — 获取分类树及标签区块`
+* `分类列表 — 获取分类树，移动端还提供标签区块`
 
 **下载**
 * `并发下载 — 内置线程池调度，支持章节/本子并行下载`
@@ -46,7 +48,7 @@
 * `自定义线程池 — 注入外部线程池，完全掌控并发模型`
 
 **用户**
-* `登录/登出 — 用户名密码登录获取用户信息`
+* `登录/登出 — 使用用户名和密码登录，退出当前账号`
 * `个人资料 — 查看/编辑用户资料，修改昵称等字段`
 
 **评论**
@@ -55,7 +57,7 @@
 
 **收藏**
 * `收藏夹 — 获取收藏列表，按文件夹/页码筛选`
-* `收藏管理 — 切换收藏状态，收藏夹增/删/改/移`
+* `收藏管理 — 切换收藏状态，创建、删除、重命名收藏夹及移动作品`
 * `标签管理 — 获取/添加/删除收藏标签`
 
 **小说**
@@ -78,14 +80,14 @@
 **通知与追踪**
 * `通知列表 — 获取系统通知`
 * `已读/未读 — 标记通知状态`
-* `连载追踪 — 获取追踪列表，设置/查看追踪状态`
+* `连载追踪 — 获取追踪列表，查询或切换追踪状态`
 
 **发现**
 * `热门标签 — 获取热门搜索关键词`
 * `最新上架 — 分页获取最新本子`
 * `随机推荐 — 获取推荐列表`
 * `每周必看 — 获取每周期数列表及详情`
-* `首页推广 — 获取Banner内容`
+* `首页推广 — 获取推荐栏列表`
 
 **其他**
 * `浏览历史 — 获取/删除观看历史`
@@ -98,18 +100,18 @@
 此模块定义了库的公共契约，不包含第三方网络库依赖，可独立集成。
 
 * **领域模型**: 提供一套基于Java `Record` 的不可变数据对象，涵盖漫画 (`JmAlbum`, `JmPhoto`, `JmImage`)、小说 (`JmNovelDetail`, `JmNovelChapter`)、创作者 (`JmCreatorMeta`, `JmCreatorWorkInfo`)、评论 (`JmComment`, `JmCommentList`)、通知 (`JmNotification`)、签到 (`JmDailyCheckInStatus`) 等核心实体。
-* **客户端接口 (`JmClient`)**: 抽象并统一了所有业务操作，包括实体获取、搜索、用户会话、评论互动、收藏管理、签到、通知、浏览发现等。
+* **客户端接口 (`JmClient`)**: 定义漫画查询、搜索、用户会话、评论、收藏、签到和通知等操作。
 * **子系统接口**:
   * `JmNovelClient` — 小说子系统（列表、详情、章节阅读、评论、收藏）
   * `JmCreatorClient` — 创作者子系统（作者列表、作品浏览、作品详情）
   * `JmDownloadClient` — 下载子系统（支持链式API、进度回调、路径和线程池注入）
 * **策略接口**: 定义了 `IAlbumPathGenerator`、`IPhotoPathGenerator` 和 `IDownloadPathGenerator` 等策略接口，允许调用者注入自定义逻辑来控制文件存储等外部交互行为。
-* **配置模型 (`JmConfiguration`)**: 提供 `Builder` 模式用于程序化配置客户端行为，支持代理、超时、并发、域名探活、图片超时等参数设置。
 
 ### `jmcomic-core` 模块: 核心实现
 
 此模块包含了所有功能的具体实现逻辑，处理与JMComic服务端的直接交互。
 
+* **客户端配置 (`JmConfiguration`)**: 通过 `Builder` 设置代理、超时、并发和域名探活等参数。
 * **客户端实现**:
   * **API客户端**: 通过调用JMComic移动端API进行数据交互（推荐）。
   * **HTML客户端**: 通过请求和解析JMComic网站的HTML页面进行数据交互。
@@ -358,14 +360,16 @@ List<BaseDownloadTask> active = manager.getActiveTasks();
 
 ### 评论系统
 
+发表和回复评论都需要登录。
+
 ```java
 // 获取本子评论
 JmCommentList comments = client.getComments(
-    ForumQuery.album("1173049").mode(ForumMode.ALL).page(1).build());
+    ForumQuery.album("1173049").page(1).build());
 comments.getList().forEach(c ->
     System.out.println(c.getUsername() + ": " + c.getContent()));
 
-// 发表评论（需先登录）
+// 发表评论
 JmComment comment = client.postComment("1173049", "好看!");
 
 // 回复评论
@@ -379,6 +383,10 @@ client.getComments(ForumQuery.novelChapter("12345", "67890").page(1).build());
 
 // 获取博客评论
 client.getComments(ForumQuery.blog("blogId").page(1).build());
+
+// 发表和回复博客评论
+client.postBlogComment("albumId", "blogId", "评论内容");
+client.replyToBlogComment("albumId", "blogId", "回复内容", parentCommentId);
 ```
 
 ### 收藏管理
@@ -393,9 +401,12 @@ client.toggleAlbumFavorite("1064000", "0");
 
 // 管理收藏文件夹
 client.manageFavoriteFolder(FavoriteFolderType.ADD, "0", "新文件夹", null);
-client.manageFavoriteFolder(FavoriteFolderType.DEL, "folderId", null, null);
+client.manageFavoriteFolder(FavoriteFolderType.DELETE, "folderId", null, null);
 
-// 收藏标签
+// 查询标签屏蔽设置
+JmTagBlockStatus blocked = client.getTagsBlock();
+
+// 收藏标签（仅移动端）
 List<JmTagFavorite> tags = client.getTagsFavorite();
 client.addFavoriteTags(List.of("标签1", "标签2"));
 client.removeFavoriteTags(List.of("标签1"));
@@ -403,7 +414,7 @@ client.removeFavoriteTags(List.of("标签1"));
 
 ### 用户与签到
 
-网页端使用当前 Cookie 会话读取资料、获取签到状态和签到，忽略用户 ID 参数。网页端 `user.getUid()` 可以为 `null`。资料编辑、补签与签到历史仅移动端支持。
+网页端登录返回的 `JmUserInfo` 仅填充用户名，`user.getUid()` 为 `null`。以下示例中，移动端使用当前用户 ID，网页端忽略该参数。
 
 ```java
 // 登录
@@ -412,23 +423,27 @@ JmUserInfo user = client.login("username", "password");
 // 获取资料
 JmUserProfile profile = client.getUserProfile(user.getUid());
 
+// 修改昵称
+client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
+
+// 查询金币任务
+JmTaskList tasks = client.getTasks("coin", "");
+
 // 每日签到
 JmDailyCheckInStatus status = client.getDailyCheckInStatus(user.getUid());
 JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyId());
-```
 
-仅移动端支持以下操作。
-
-```java
-client.editUserProfile(user.getUid(), Map.of("nickname", "新昵称"));
-
-// 签到历史筛选
+// 获取签到历史的年份选项
 List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
+
+// 按年份查询签到月份
 if (!options.isEmpty()) {
     List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(options.get(0).title());
     months.forEach(item -> System.out.println(item.year() + " 年 " + item.month() + " 月"));
 }
 ```
+
+补签仅移动端支持。
 
 签到成功后，`result.msg()` 保留原始回执，`coin()` 和 `exp()` 分别返回本次获得的金币和经验，未提供时为 `null`。签到记录和进度可能延迟更新，请勿因立即查询仍显示未签而重复提交。
 
@@ -441,9 +456,6 @@ JmNovelPage novels = client.getNovelList(OrderBy.LATEST, TimeOption.ALL);
 // 获取小说详情
 JmNovelDetail detail = client.getNovelDetail("novelId");
 
-// 获取章节内容
-JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
-
 // 搜索小说
 JmNovelPage searchResult = client.searchNovels("关键词");
 
@@ -451,12 +463,20 @@ JmNovelPage searchResult = client.searchNovels("关键词");
 JmNovelFavoritePage novelFavorites = client.getNovelFavorites(
     new FavoriteQuery.Builder().folderId(0).page(1).build());
 
-// 小说评论
+// 切换小说收藏状态
+client.toggleNovelFavorite("novelId");
+
+// 获取章节正文，网页端忽略语言参数并返回原文
+JmNovelChapter chapter = client.getNovelChapter("chapterId", "0");
+
+// 发表和回复小说评论
 client.postNovelComment("novelId", "精彩!", null);
 client.replyToNovelComment("novelId", "同感", parentCommentId, null);
 ```
 
 ### 创作者子系统
+
+网页端无法确定作者或作品总数时，`total()` 为 `0`，当前页数据仍可通过 `list()` 获取。
 
 ```java
 // 获取作者列表
@@ -480,7 +500,10 @@ JmCreatorWorkDetail workDetail = client.getCreatorWorkDetail("workId");
 // 最新上架
 JmSearchPage latest = client.getLatest(1);
 
-// 网页端指定年份后按年月筛选，省略月份可查全年
+// 获取分类树
+JmCategoryList categories = client.getCategoriesList();
+
+// 两端均可按年月搜索，网页端指定年份后忽略 TimeOption
 JmSearchPage monthly = client.search(new SearchQuery.Builder().text("東方").year(2025).month(1).build());
 JmSearchPage serialization = client.getSerialization(1); // 网页端一次返回全部已完结作品
 
@@ -488,20 +511,20 @@ JmSearchPage serialization = client.getSerialization(1); // 网页端一次返�
 JmWeeklyPicksList picks = client.getWeeklyPicksList();
 JmWeeklyPicksDetail pickDetail = client.getWeeklyPicksDetail("", "manga", 1);
 
-// 登录后读取连载追踪
+// 查询和切换连载追踪
 JmTrackingPage tracking = client.getAlbumTrackingList(1);
-```
-
-以下示例使用移动端客户端。
-
-```java
-List<JmAlbumMeta> random = client.getRandomRecommend();
-client.setAlbumSertracking("albumId");
 boolean isTracking = client.getAlbumSertracking("albumId");
+client.setAlbumSertracking("albumId");
 
 // 浏览历史
 List<JmAlbumMeta> history = client.getWatchHistory();
 client.deleteWatchHistory("albumId");
+```
+
+随机推荐仅移动端支持。
+
+```java
+List<JmAlbumMeta> random = client.getRandomRecommend();
 ```
 
 ---
@@ -513,7 +536,7 @@ client.deleteWatchHistory("albumId");
 | **稳定性** | ✅ 高 (基于官方API) | ⚠️ 中 (易受网页改版影响) |
 | **性能** | ✅ 高 | ⚠️ 中 (需解析大量HTML) |
 | **Cloudflare** | 🟢 **几乎不受影响** | 🔴 **可能被拦截** (无内置绕过方案) |
-| **数据完整性** | 🟢 大部分数据齐全 | ✅ 非常完整 (所有页面可见信息) |
+| **数据来源** | 移动端接口返回的字段 | 网页和 AJAX 响应中可提取的字段 |
 | **使用场景** | 绝大多数常规的数据获取、下载 | 获取API没有的特定信息，或作为备用方案 |
 
 ### 关于 Cloudflare 的说明 (`HTML Client`)

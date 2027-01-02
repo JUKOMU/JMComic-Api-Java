@@ -2,7 +2,7 @@ package io.github.jukomu.jmcomic.api.model;
 
 /**
  * @author JUKOMU
- * @Description: 代表登录成功后返回的用户详细信息
+ * @Description: 登录成功后返回的用户信息。网页端仅填充用户名，其余字段为默认值。
  * @Project: jmcomic-api-java
  * @Date: 2025/10/28
  */
@@ -41,8 +41,7 @@ public record JmUserInfo(
         int maxAlbumFavorites
 ) {
     /**
-     * 创建一个仅包含用户名的部分填充的 JmUserInfo 对象。
-     * 主要用于 JmHtmlClientImpl。
+     * 创建仅包含用户名的登录结果。
      */
     public static JmUserInfo partial(String username) {
         return new JmUserInfo(
@@ -54,7 +53,7 @@ public record JmUserInfo(
     /**
      * 获取用户ID
      *
-     * @return 用户ID
+     * @return 用户 ID，网页端登录结果中为 {@code null}
      */
     public String getUid() {
         return uid;

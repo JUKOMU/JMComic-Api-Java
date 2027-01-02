@@ -10,7 +10,7 @@ import java.util.Map;
  * @Date: 2026/4/26
  */
 public record JmCreatorWorkPage(
-        /* 总作品数 */
+        /* 总作品数，网页端无法确定总数时为 0 */
         int total,
         /* 当前页作品列表 */
         List<JmCreatorWorkMeta> list,
@@ -19,7 +19,7 @@ public record JmCreatorWorkPage(
 ) {
 
     /**
-     * 获取总作品数
+     * 获取总作品数。网页端无法确定总数时返回 0。
      *
      * @return 总作品数
      */

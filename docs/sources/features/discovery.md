@@ -15,7 +15,7 @@ latest.content().forEach(m ->
         System.out.printf("[%s] %s%n", m.id(), m.title()));
 ```
 
-## 随机推荐
+## 随机推荐（仅移动端）
 
 ```java
 List<JmAlbumMeta> random = client.getRandomRecommend();
@@ -44,7 +44,7 @@ JmWeeklyPicksDetail detail = client.getWeeklyPicksDetail("", "manga", 1);
 ## 首页推广
 
 ```java
-Map promote = client.getPromote();
+List<JmPromoteCategory> promote = client.getPromote();
 ```
 
 ## 连载系列
@@ -55,4 +55,4 @@ JmSearchPage serialization = client.getSerialization(1);
 
 默认查询已完结的全部类型。网页端第一页返回全部作品，有数据时 `totalPages()` 为 1，后续页直接返回空列表。移动端按服务端分页读取。
 
-从首页连载推荐进入时，`getPromoteList(category, 1)` 保留网页链接指定的星期，按同样的单页规则返回当天的连载作品。
+网页端从首页连载推荐进入时，`getPromoteList(category, 1)` 保留链接指定的星期，按同样的单页规则返回当天的连载作品。

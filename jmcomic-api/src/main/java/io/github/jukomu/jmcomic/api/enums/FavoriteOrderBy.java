@@ -9,7 +9,7 @@ public enum FavoriteOrderBy {
      */
     FAVORITE_TIME("mr"),
     /**
-     * 按漫画更新时间倒序。
+     * 按作品更新时间倒序。
      */
     UPDATE_TIME("mp");
 

@@ -9,7 +9,7 @@ import java.util.List;
  * @Date: 2026/4/27
  */
 public record JmCreatorWorkInfo(
-        /* 作品发布日期描述，如 "20569 days ago" */
+        /* 作品发布日期描述，网页端为页面显示的日期时间 */
         String workDate,
         /* 创作者名称 */
         String authorName,
@@ -22,7 +22,7 @@ public record JmCreatorWorkInfo(
     /**
      * 获取作品发布日期描述
      *
-     * @return 发布日期描述，如 "20569 days ago"
+     * @return 发布日期描述，网页端为页面显示的日期时间
      */
     public String getWorkDate() {
         return workDate;

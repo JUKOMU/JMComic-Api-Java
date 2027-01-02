@@ -20,9 +20,10 @@ public interface JmNovelClient {
     /**
      * 获取小说列表
      *
-     * @param order      排序方式（"mp" 表示最多章节，不支持"old" 排序）
-     * @param timeOption 时间范围
-     * @return 小说列表分页结果
+     * @param order      排序方式，默认 {@link OrderBy#LATEST}，按章节数排序使用 {@link OrderBy#MOST_IMAGES}
+     * @param timeOption 时间范围，默认 {@link TimeOption#ALL}
+     * @return 小说列表
+     * @throws IllegalArgumentException 排序方式为 {@link OrderBy#OLDEST}
      */
     JmNovelPage getNovelList(OrderBy order, TimeOption timeOption);
 
@@ -35,10 +36,10 @@ public interface JmNovelClient {
     JmNovelDetail getNovelDetail(String novelId);
 
     /**
-     * 获取小说章节内容
+     * 获取小说章节的原始 HTML 和纯文本。
      *
      * @param chapterId 章节ID
-     * @param lang      语言代码
+     * @param lang      语言代码，网页端忽略该参数并返回原文
      * @return 小说章节内容
      */
     JmNovelChapter getNovelChapter(String chapterId, String lang);
@@ -47,19 +48,19 @@ public interface JmNovelClient {
      * 搜索小说
      *
      * @param searchQuery 搜索关键词
-     * @return 小说搜索结果分页
+     * @return 小说搜索结果
      */
     JmNovelPage searchNovels(String searchQuery);
 
     /**
-     * 切换小说点赞状态（点赞/取消点赞）, 实际无法取消点赞
+     * 为小说点赞，不支持取消点赞。
      *
      * @param novelId 小说ID
      */
     void toggleNovelLike(String novelId);
 
     /**
-     * 对小说（或小说某章）发表新评论。
+     * 发表小说或章节评论。
      *
      * @param novelId     小说ID
      * @param commentText 评论内容
@@ -69,7 +70,7 @@ public interface JmNovelClient {
     JmComment postNovelComment(String novelId, String commentText, String chapterId);
 
     /**
-     * 回复小说（或小说某章）下的某条评论。
+     * 回复小说或章节评论。
      *
      * @param novelId         小说ID
      * @param commentText     评论内容
@@ -80,7 +81,7 @@ public interface JmNovelClient {
     JmComment replyToNovelComment(String novelId, String commentText, String parentCommentId, String chapterId);
 
     /**
-     * 切换小说收藏状态（收藏/取消收藏）。
+     * 收藏或取消收藏小说。
      *
      * @param novelId 小说ID
      */
@@ -95,7 +96,7 @@ public interface JmNovelClient {
     JmNovelFavoritePage getNovelFavorites(FavoriteQuery query);
 
     /**
-     * 管理小说收藏夹（添加/重命名/移动/删除文件夹）
+     * 新建、重命名或删除小说收藏夹，或将已收藏的小说移入指定收藏夹。
      *
      * @param type       操作类型
      * @param folderId   文件夹ID

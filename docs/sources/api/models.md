@@ -46,12 +46,12 @@
 
 | 类 | 说明 |
 |----|------|
-| `JmUserInfo` | 用户信息（登录返回） |
+| `JmUserInfo` | 登录返回的用户信息，网页端仅填充用户名 |
 | `JmUserProfile` | 用户个人资料 |
 | `JmDailyCheckInStatus` | 当前活动和分组记录，网页端进度为空字符串，补签字段为 `null` |
 | `JmDailyCheckInRecordItem` | 活动内单日的日号、签到状态和奖励日标记 |
 | `JmDailyCheckInResult` | 签到成功回执，包含原始消息及可空的金币和经验值 |
-| `JmDailyCheckInOption` | 签到历史的年份选项，`title` 用于筛选月份 |
+| `JmDailyCheckInOption` | 签到历史的年份选项，移动端可用 `title` 筛选月份 |
 | `JmDailyCheckInMonth` | 签到月份条目，包含 `id`、`year`、`month` 和可空的 `img`，字段类型均为字符串 |
 
 ## 小说

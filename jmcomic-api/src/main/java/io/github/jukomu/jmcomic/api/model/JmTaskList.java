@@ -9,9 +9,9 @@ import java.util.List;
  * @Date: 2026/4/28
  */
 public record JmTaskList(
-        /* 响应消息 */
+        /* 响应消息，网页端为空字符串 */
         String msg,
-        /* 响应状态 */
+        /* 响应状态，网页端为空字符串 */
         String status,
         /* 任务列表 */
         List<JmTaskItem> list

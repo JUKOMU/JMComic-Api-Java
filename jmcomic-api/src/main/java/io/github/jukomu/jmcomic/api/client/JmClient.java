@@ -30,11 +30,9 @@ public interface JmClient {
     JmAlbum getAlbum(String albumId);
 
     /**
-     * 获取漫画阅读数据，包含图片列表等信息。
-     * 本方法是 {@link #getAlbum(String)} 的补充方法，
-     * 即使完全不使用也不影响核心功能。
+     * 获取指定章节的阅读数据，包含该章的图片列表。
      *
-     * @param comicId 漫画ID
+     * @param comicId 章节 ID，单行本使用本子 ID
      * @return 阅读数据（包含图片列表的 JmAlbum）
      */
     JmAlbum getComicRead(String comicId);
@@ -48,7 +46,8 @@ public interface JmClient {
     JmPhoto getPhoto(String photoId);
 
     /**
-     * 搜索本子。网页端指定年份后按年月筛选，忽略时间范围。未指定年份时忽略月份。
+     * 搜索本子。移动端分别提交年份和月份，保留时间范围。
+     * 网页端指定年份时忽略时间范围，未指定年份时忽略月份。
      *
      * @param query 搜索的参数
      * @return 搜索页的一页结果
@@ -73,14 +72,14 @@ public interface JmClient {
     JmSearchPage getCategories(SearchQuery query);
 
     /**
-     * 获取分类列表（包含分类树和标签块）
+     * 获取主分类和副分类。网页端按主分类分别查询，分类 ID 为空字符串，标签区块为空列表。
      *
      * @return 分类列表
      */
     JmCategoryList getCategoriesList();
 
     /**
-     * 获取本子下载信息
+     * 获取本子下载信息，仅移动端支持。
      *
      * @param albumId 本子ID
      * @return 下载信息
@@ -94,7 +93,7 @@ public interface JmClient {
      *
      * @param username 用户名
      * @param password 密码
-     * @return 用户信息对象
+     * @return 登录用户信息，网页端仅填充用户名
      */
     JmUserInfo login(String username, String password);
 
@@ -124,18 +123,18 @@ public interface JmClient {
     void forgotPassword(String email);
 
     /**
-     * 获取用户个人资料。网页端只读取当前 Cookie 会话的资料。
+     * 获取当前用户的个人资料。
      *
-     * @param uid 移动端用户 ID，网页端忽略，可传 null
+     * @param uid 当前用户 ID，网页端忽略该参数，可传 {@code null}
      * @return 用户个人资料
      */
     JmUserProfile getUserProfile(String uid);
 
     /**
-     * 编辑用户个人资料
+     * 编辑当前用户的个人资料，未指定的字段保留原值。
      *
-     * @param uid    用户ID
-     * @param params 要更新的字段键值对
+     * @param uid    当前用户 ID，网页端忽略该参数，可传 {@code null}
+     * @param params 要更新的字段键值对，例如 {@code Map.of("nickname", "新昵称")}
      * @return 更新后的用户个人资料
      */
     JmUserProfile editUserProfile(String uid, Map<String, String> params);
@@ -143,7 +142,7 @@ public interface JmClient {
     // == 评论系统 ==
 
     /**
-     * 获取论坛评论列表（支持本子、小说、博客、用户等多种实体类型）。
+     * 获取本子、小说、小说章节或博客的评论列表。按用户查询仅移动端支持。
      * <p>使用示例：
      * <pre>{@code
      *   // 获取本子评论
@@ -200,7 +199,7 @@ public interface JmClient {
     JmComment replyToBlogComment(String albumId, String blogId, String commentText, String parentCommentId);
 
     /**
-     * 按目标评论或回复自身的 CID 删除，权限由服务端校验。
+     * 按目标评论或回复自身的 CID 删除，仅移动端支持。权限由服务端校验。
      *
      * @param commentId 目标 CID，不能使用回复的父评论 ID 代替
      * @throws ResponseException 服务端拒绝删除或未确认成功
@@ -208,7 +207,7 @@ public interface JmClient {
     void deleteComment(String commentId);
 
     /**
-     * 删除指定评论或回复，同时提交其关联的漫画、博客或小说 ID。
+     * 删除指定评论或回复。网页端根据评论中的关联 ID 确定所属漫画、博客或小说。
      *
      * @param comment 从评论列表取得的目标项，必须包含自身 CID
      * @throws ResponseException 服务端拒绝删除或未确认成功
@@ -237,7 +236,7 @@ public interface JmClient {
     JmFavoritePage getFavorites(FavoriteQuery query);
 
     /**
-     * 管理收藏夹（添加/重命名/移动/删除文件夹）
+     * 新建、重命名或删除收藏夹，或将已收藏的本子移入指定收藏夹。
      *
      * @param type       操作类型 (add/edit/move/del)
      * @param folderId   文件夹ID
@@ -251,34 +250,34 @@ public interface JmClient {
      * 切换本子的收藏状态（收藏/取消收藏）。
      *
      * @param albumId  本子/章节的id
-     * @param folderId 收藏夹id（API 客户端当前不传此参数，由 HTML 客户端使用）
+     * @param folderId 目标收藏夹 ID，移动端忽略该参数
      */
     void toggleAlbumFavorite(String albumId, String folderId);
 
     /**
-     * 获取收藏标签列表
+     * 获取收藏标签列表，仅移动端支持。
      *
      * @return 收藏标签列表
      */
     List<JmTagFavorite> getTagsFavorite();
 
     /**
-     * 添加收藏标签。
+     * 添加收藏标签，仅移动端支持。
      *
      * @param tags 标签名称列表
      */
     void addFavoriteTags(List<String> tags);
 
     /**
-     * 删除收藏标签。
+     * 删除收藏标签，仅移动端支持。
      *
      * @param tags 标签名称列表
      */
     void removeFavoriteTags(List<String> tags);
 
     /**
-     * 获取当前账号的标签屏蔽设置，包含可选标签、已保存选择、编辑权限及冷却时间。
-     * 屏蔽设置与标签收藏相互独立。
+     * 获取当前账号的标签屏蔽设置，包含可选标签、已保存选择和编辑权限。
+     * 网页端不提供上次确认时间和下次可编辑时间。
      */
     JmTagBlockStatus getTagsBlock();
 
@@ -294,7 +293,7 @@ public interface JmClient {
     // == 点赞 ==
 
     /**
-     * 切换本子点赞状态（点赞/取消点赞）, 实际无法取消点赞
+     * 为本子点赞，不支持取消点赞。
      *
      * @param albumId 本子ID
      */
@@ -303,7 +302,7 @@ public interface JmClient {
     // == 浏览历史 ==
 
     /**
-     * 获取观看历史, 服务器保留最近20条
+     * 获取最近 20 条观看历史，不分页。
      *
      * @return 观看历史列表
      */
@@ -334,7 +333,7 @@ public interface JmClient {
     JmSearchPage getLatest(int page);
 
     /**
-     * 获取随机推荐
+     * 获取随机推荐，仅移动端支持。
      *
      * @return 随机推荐列表
      */
@@ -385,14 +384,14 @@ public interface JmClient {
     // == 通知与活动 ==
 
     /**
-     * 获取通知列表
+     * 获取通知列表，仅移动端支持。
      *
      * @return 通知列表分页结果
      */
     JmNotificationPage getNotifications();
 
     /**
-     * 标记通知
+     * 标记通知，仅移动端支持。
      *
      * @param id   通知ID
      * @param read 0=标记为未读, 1=标记为已读
@@ -400,7 +399,7 @@ public interface JmClient {
     void markNotification(String id, int read);
 
     /**
-     * 获取未读通知数量
+     * 获取未读通知数量，仅移动端支持。
      *
      * @return 未读通知数量（原始JSON Map）
      */
@@ -415,14 +414,14 @@ public interface JmClient {
     boolean getAlbumSertracking(String id);
 
     /**
-     * 设置本子的连载跟踪状态
+     * 切换本子的连载跟踪状态。网页端会读取本子详情以确认当前状态。
      *
      * @param id 本子ID
      */
     void setAlbumSertracking(String id);
 
     /**
-     * 获取连载跟踪列表。网页端需要登录用户名，封面可能是相对路径，更新时间为空字符串。
+     * 获取连载跟踪列表。网页端返回的封面地址可能为相对路径，更新时间为空字符串。
      *
      * @param page 页码（从1开始）
      * @return 跟踪列表分页结果
@@ -430,10 +429,10 @@ public interface JmClient {
     JmTrackingPage getAlbumTrackingList(int page);
 
     /**
-     * 获取任务列表
+     * 获取任务列表。网页端合并各页可见的任务，不提供任务规则和起止时间。
      *
-     * @param type   任务类型
-     * @param filter 筛选条件
+     * @param type   任务类型，称号为 {@code title}，勋章为 {@code badge}，金币为 {@code coin}，经验为 {@code exp}
+     * @param filter 筛选条件，查询称号或勋章时，空字符串表示我的，{@code all} 表示全部
      * @return 任务列表
      */
     JmTaskList getTasks(String type, String filter);
@@ -485,7 +484,7 @@ public interface JmClient {
     /**
      * 获取当前签到活动及记录。签到成功后，服务端的记录和进度可能延迟更新。
      *
-     * @param userId 移动端用户 ID，网页端使用当前登录会话并忽略该参数
+     * @param userId 当前用户 ID，网页端忽略该参数，可传 {@code null}
      * @return 签到状态
      * @throws ResponseException      服务端返回业务错误
      * @throws ParseResponseException 响应结构异常或缺少活动 ID
@@ -495,7 +494,7 @@ public interface JmClient {
     /**
      * 执行每日签到，直接返回本次签到回执，不等待签到状态更新。
      *
-     * @param userId  移动端当前登录用户的 ID，网页端仅为当前 Cookie 会话签到并忽略该参数
+     * @param userId  当前用户 ID，网页端忽略该参数，可传 {@code null}
      * @param dailyId 签到活动 ID，取自 {@link JmDailyCheckInStatus#dailyId()}
      * @return 签到回执，未提供奖励数值时金币和经验为 null
      * @throws ResponseException      重复签到、服务端返回业务错误或无法确认签到成功
@@ -504,7 +503,7 @@ public interface JmClient {
     JmDailyCheckInResult doDailyCheckin(String userId, int dailyId);
 
     /**
-     * 使用补签机会为指定日期签到。可用额度见 {@link JmDailyCheckInStatus}，最终资格由服务端判断。
+     * 为指定日期补签，仅移动端支持。可用额度见 {@link JmDailyCheckInStatus}，最终资格由服务端判断。
      *
      * @param userId  当前登录用户的 uid
      * @param dailyId 签到活动 ID
@@ -517,15 +516,15 @@ public interface JmClient {
     /**
      * 获取签到历史可筛选的年份。
      *
-     * @param userId 当前登录用户的 uid
-     * @return 按服务端顺序排列的年份选项，标题可传给 {@link #filterDailyCheckInList(String)}
+     * @param userId 当前用户 ID，网页端忽略该参数，可传 {@code null}
+     * @return 按服务端顺序排列的年份选项，可将标题传给 {@link #filterDailyCheckInList(String)}
      * @throws ResponseException      服务端返回业务错误
      * @throws ParseResponseException 响应数据缺失或选项格式异常
      */
     List<JmDailyCheckInOption> getDailyCheckInOptions(String userId);
 
     /**
-     * 按年份筛选签到历史中的月份。
+     * 按年份筛选签到历史中的月份。网页端的月份条目 ID 为空字符串。
      *
      * @param filter 年份选项的 {@link JmDailyCheckInOption#title()}，例如 "2025"
      * @return 按服务端顺序排列的月份条目

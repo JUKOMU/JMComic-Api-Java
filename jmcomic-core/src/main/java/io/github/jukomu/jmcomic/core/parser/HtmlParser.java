@@ -13,6 +13,7 @@ import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
@@ -42,13 +43,28 @@ public final class HtmlParser {
     public static final Pattern PATTERN_HTML_SEARCH_TOTAL2 = Pattern.compile("class=\"text-white\">(\\d+)</span>\\s*A漫\\.");
     private static final Pattern PATTERN_ALBUM_NUMBER = Pattern.compile("禁漫[车車]\\s*[:：]\\s*(?:JM)?\\s*(\\d+)");
     private static final Pattern PATTERN_EPISODE = Pattern.compile("^第\\s*(\\d+)\\s*[话話]");
+    private static final Pattern PATTERN_CATEGORY_LINK = Pattern.compile("^/albums/([\\w-]+)(?:/sub/([\\w-]+))?/?(?:[?#].*)?$");
+    // 只统计完整的 div 标签。分段处被截断的标签不能吞掉紧随其后的容器闭合标签。
+    private static final Pattern PATTERN_NOVEL_DIV = Pattern.compile(
+            "(?i)<(/?)div(?=[\\s>])(?:[^<>\"']++|\"[^\"<]*+\"|'[^'<]*+')*+>");
+    private static final Pattern PATTERN_NOVEL_PART_ID = Pattern.compile(
+            "(?i)\\sid\\s*=\\s*['\"]ncc([12])['\"]");
+    private static final Pattern PATTERN_NOVEL_GAP = Pattern.compile(
+            "(?i)\\s*(?:$|<div\\s+[^<>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bgroup-notice\\b)");
     private static final Pattern PATTERN_COMMENT_LEVEL = Pattern.compile("Lv\\.\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PATTERN_SEARCH_PAGE_TOTAL = Pattern.compile("共\\s*(\\d+|\\d{1,3}(?:,\\d{3})+)\\s*部");
     private static final Pattern PATTERN_PUBLISH_DATE = Pattern.compile("上架日期\\s*[:：]\\s*(\\d{4}-\\d{2}-\\d{2})");
-    private static final Pattern PATTERN_FOLDER_NOTICE = Pattern.compile(
+    private static final Pattern PATTERN_ACTION_NOTICE = Pattern.compile(
             "toastr\\[['\"](success|error)['\"]\\]\\(\\s*\"(.*?)\"\\s*\\);?");
     private static final Pattern PATTERN_WEEK_ID = Pattern.compile("^/week/(\\d+)(?:[/?#]|$)");
     private static final Pattern PATTERN_TRACKING_TOTAL = Pattern.compile("[總总][數数]\\s*[:：]\\s*(\\d+)(?=\\s|/|$)");
+    private static final Pattern PATTERN_PAGE_LINK = Pattern.compile("[?&]page=(\\d+)(?:[&#]|$)");
+    private static final Pattern PATTERN_LIBRARY_PATH = Pattern.compile(
+            "^(?:https?://[^/]+)?/library/(\\d+)(?:/(\\d+))?/?(?:[?#].*)?$");
+    private static final int LIBRARY_PAGE_SIZE = 30;
+    private static final Pattern PATTERN_DAILY_MONTH = Pattern.compile("^(0?[1-9]|1[0-2])\\s*月$");
+    private static final int BLOG_COMMENTS_PER_PAGE = 5;
+    private static final String NOVEL_AUTHOR_LINK = "a[href^='/search/novels?'][href~=[?&]main_tag=2(?:&|$)]";
 
     private static final Pattern PATTERN_DAILY_COIN = Pattern.compile(
             "(?:金[幣币]|Jcoin)\\s*[:：+]?\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
@@ -170,7 +186,8 @@ public final class HtmlParser {
      * 网页仅提供上架日期，按 UTC+8 当日零点换算为 Unix 秒。
      */
     private static String parsePublishTime(Document doc) {
-        String text = ParseHelper.selectFirstTextOrEmpty(doc, "span:containsOwn(上架日期), p:containsOwn(上架日期)");
+        String text = ParseHelper.selectFirstTextOrEmpty(doc,
+                "span:containsOwn(上架日期), p:containsOwn(上架日期), div.list-unstyled > li:containsOwn(上架日期)");
         Matcher match = PATTERN_PUBLISH_DATE.matcher(text);
         if (!match.find()) {
             return "";
@@ -184,13 +201,13 @@ public final class HtmlParser {
     }
 
     private static int parsePageCount(Document doc) {
-        // 优先移动端 .pagecount
+        // 窄屏布局将页数单独放在 .pagecount 中。
         Element pageCountSpan = doc.selectFirst("span.pagecount");
         if (pageCountSpan != null) {
             return ParseHelper.parseIntOrDefault(pageCountSpan.text(), 0);
         }
 
-        // 备用PC端，从文本中提取
+        // 桌面布局将页数与标签放在同一行。
         Element pcTextContainer = doc.selectFirst("div.col-lg-7 div.p-t-5.p-b-5:contains(页数：), div.col-lg-7 div.p-t-5.p-b-5:contains(頁數：)");
         if (pcTextContainer != null) {
             Matcher matcher = Pattern.compile("页数：(\\d+)").matcher(pcTextContainer.text());
@@ -217,7 +234,7 @@ public final class HtmlParser {
     }
 
     private static List<String> parseTagLikeList(Element root, String type, String fieldName) {
-        // 这个选择器对PC和移动端都有效
+        // 桌面和窄屏布局都用 data-type 区分标签组。
         return ParseHelper.selectAllText(root, String.format("span[data-type='%s'] a", type));
     }
 
@@ -305,8 +322,40 @@ public final class HtmlParser {
      * @return 一个 JmPhoto 对象。
      */
     public static JmPhoto parsePhoto(String html) {
-        Document doc = Jsoup.parse(html);
+        return parsePhoto(Jsoup.parse(html));
+    }
 
+    /**
+     * 阅读页与章节详情共用图片数据。页数仅统计当前章，系列目录由阅读页的章节菜单提供。
+     */
+    public static JmAlbum parseComicRead(String html) {
+        Document doc = parseBusinessPage(html);
+        JmPhoto photo = parsePhoto(doc);
+        if (photo.id().isBlank() || photo.images().isEmpty()) {
+            throw new ParseResponseException("漫画阅读页缺少章节 ID 或图片");
+        }
+
+        Map<String, JmPhotoMeta> chapters = new LinkedHashMap<>();
+        for (Element link : doc.select(".series_drop a[href^=/photo/]")) {
+            String id = extractIdFromUrl(link.attr("href"));
+            if (id.isEmpty()) {
+                throw new ParseResponseException("阅读页章节链接缺少有效的章节 ID");
+            }
+            chapters.putIfAbsent(id, new JmPhotoMeta(id, link.text(), chapters.size() + 1));
+        }
+        if (chapters.isEmpty()) {
+            chapters.put(photo.id(), new JmPhotoMeta(photo.id(), photo.title(), photo.sortOrder()));
+        }
+        return new JmAlbum(
+                photo.id(), photo.title(), "", photo.scrambleId(), parsePublishTime(doc),
+                photo.images().size(), "0", "0", 0, "", null, null,
+                List.of(), List.of(), List.of(), photo.tags(), List.of(), List.copyOf(chapters.values()),
+                photo.isSingleAlbum() ? "0" : photo.albumId(), "",
+                parseFavorite(doc, photo.albumId()), parseLiked(doc, photo.albumId()), false, photo.images(), "", ""
+        );
+    }
+
+    private static JmPhoto parsePhoto(Document doc) {
         // 从 <script> 标签中提取JS变量
         String photoId = extractVarFromScript(doc, "aid");
         String scrambleId = extractVarFromScript(doc, "scramble_id");
@@ -400,6 +449,60 @@ public final class HtmlParser {
             throw new ResponseException(error);
         }
         return doc;
+    }
+
+    /**
+     * 排行页同时列出多种内容的热门标签，只取指向漫画搜索的链接。
+     */
+    public static List<String> parseHotTags(String html) {
+        List<String> tags = ParseHelper.selectAllText(parseBusinessPage(html),
+                ".tag-hot-main a.tag-block[href^='/search/photos?']");
+        if (tags.isEmpty()) {
+            throw new ParseResponseException("排行页缺少漫画热门标签");
+        }
+        return tags;
+    }
+
+    /**
+     * 按导航顺序读取主分类，键为排行路径中的分类标识，值为显示名称。
+     */
+    public static Map<String, String> parseCategoryMenu(String html) {
+        Map<String, String> menu = new LinkedHashMap<>();
+        for (Element link : parseBusinessPage(html).select("#comicsCategory a[href]")) {
+            Matcher path = PATTERN_CATEGORY_LINK.matcher(link.attr("href"));
+            if (path.matches() && path.group(2) == null && !link.text().isBlank()) {
+                menu.putIfAbsent(path.group(1), link.text());
+            }
+        }
+        if (menu.isEmpty()) {
+            throw new ParseResponseException("分类排行页缺少主分类菜单");
+        }
+        return menu;
+    }
+
+    /**
+     * 副分类菜单在不同屏幕布局中各有一份。按所属主分类和标识去重，保留数量上限的加号。
+     */
+    public static JmCategoryListItem parseCategoryListItem(String html, String slug, String name) {
+        Document doc = parseBusinessPage(html);
+        Map<String, JmSubCategoryItem> children = new LinkedHashMap<>();
+        for (Element link : doc.select("a[href^=/albums/][href*=/sub/]")) {
+            Matcher path = PATTERN_CATEGORY_LINK.matcher(link.attr("href"));
+            if (!path.matches() || !slug.equals(path.group(1)) || path.group(2) == null) {
+                continue;
+            }
+            String child = path.group(2);
+            if (link.text().isBlank()) {
+                throw new ParseResponseException("副分类缺少名称");
+            }
+            children.putIfAbsent(child, new JmSubCategoryItem("", link.text(), child));
+        }
+        String total = ParseHelper.selectFirstTextOrEmpty(doc,
+                ".well-sm:matches(搜索|結果|结果|顯示|显示) > span.text-white");
+        if (children.isEmpty() && total.isEmpty()) {
+            throw new ParseResponseException("缺少分类排行信息：" + slug);
+        }
+        return new JmCategoryListItem("", name, slug, null, total, List.copyOf(children.values()));
     }
 
     /**
@@ -498,6 +601,512 @@ public final class HtmlParser {
         }
         return StringUtils.defaultIfBlank(image.attr("data-original"),
                 StringUtils.defaultIfBlank(image.attr("data-src"), image.attr("src")));
+    }
+
+    /**
+     * 小说列表和搜索结果不分页，总数按实际作品卡片统计，排除广告和推荐轮播。
+     */
+    public static JmNovelPage parseNovelPage(String html) {
+        Document doc = parseBusinessPage(html);
+        Elements cards = doc.select("div.list-col:has(.thumb-overlay-albums a[href^=/novel/]):not(.owl-carousel .list-col)");
+        List<JmNovelMeta> novels = new ArrayList<>(cards.size());
+        for (Element card : cards) {
+            novels.add(parseNovelCard(card));
+        }
+        if (novels.isEmpty() && doc.selectFirst(":matchesOwn(^(?:没发现小说|沒發現小說|查[無无]小[说說]|找不到和))") == null) {
+            throw new ParseResponseException("缺少小说列表或空结果提示");
+        }
+        return new JmNovelPage(novels.size(), novels);
+    }
+
+    /**
+     * 列表、收藏和相关推荐共用小说链接。最新章节标题可能含小数或副标题，不能据此推算章节索引。
+     */
+    private static JmNovelMeta parseNovelCard(Element card) {
+        Element link = card.selectFirst("a[href^=/novel/]");
+        String id = link == null ? "" : extractIdFromUrl(link.attr("href"));
+        if (id.isEmpty()) {
+            throw new ParseResponseException("小说卡片缺少有效的小说 ID");
+        }
+        Element image = link.selectFirst("img");
+        String name = ParseHelper.selectFirstTextOrEmpty(card, ".video-title, h3");
+        if (name.isEmpty() && image != null) {
+            name = StringUtils.defaultIfBlank(image.attr("title"), image.attr("alt")).trim();
+        }
+        if (name.isEmpty()) {
+            throw new ParseResponseException("小说卡片缺少标题");
+        }
+        return new JmNovelMeta(
+                id, name, ParseHelper.selectFirstTextOrEmpty(card, NOVEL_AUTHOR_LINK), extractCoverUrl(image),
+                parseNovelLiked(card, id), parseNovelFavorite(card, id), 0L, parseNovelLikes(card, id), "",
+                ParseHelper.selectFirstTextOrEmpty(card, "span.title-truncate:not(.video-title):not(:has(a))")
+        );
+    }
+
+    private static String parseNovelLikes(Element root, String id) {
+        return StringUtils.defaultIfBlank(ParseHelper.selectFirstTextOrNull(root, "#novel_likes_" + id), "0");
+    }
+
+    private static boolean parseNovelLiked(Element root, String id) {
+        Element icon = root.selectFirst("#btn_novel_likes_" + id + " i");
+        return icon != null && hasInlineStyle(icon, "color", "red");
+    }
+
+    /**
+     * 登录弹窗也有书签图标，只有绑定到当前小说的按钮能表示用户的收藏状态。
+     */
+    private static Boolean parseNovelFavorite(Element root, String id) {
+        Element icon = root.selectFirst("#favorite_novel_" + id + " i, #novel_favorite_" + id + " i");
+        if (icon == null) {
+            return null;
+        }
+        if (icon.hasClass("fas") || (icon.hasClass("fa") && icon.hasClass("fa-bookmark"))) {
+            return true;
+        }
+        return icon.hasClass("far") ? Boolean.FALSE : null;
+    }
+
+    /**
+     * 仅在目标小说的收藏按钮明确表示已收藏或未收藏时，才能执行切换。
+     */
+    public static boolean requireNovelFavorite(String html, String novelId) {
+        Document doc = parseBusinessPage(html);
+        requireNovelPage(doc, novelId, "");
+        Boolean favorite = parseNovelFavorite(doc, novelId);
+        if (favorite == null) {
+            throw new ParseResponseException("无法确认小说收藏状态");
+        }
+        return favorite;
+    }
+
+    /**
+     * 详情页同时包含章节目录、相关推荐和首屏评论。作者只取当前小说的作者链接。
+     */
+    public static JmNovelDetail parseNovelDetail(String html, String novelId, String responseUrl) {
+        Document doc = parseBusinessPage(html);
+        requireNovelPage(doc, novelId, "");
+        doc.setBaseUri(responseUrl);
+        String title = ParseHelper.selectFirstTextOrEmpty(doc, "h1.h4");
+        if (title.isEmpty()) {
+            title = ParseHelper.selectFirstAttrOrEmpty(doc, "meta[property='og:title']", "content").trim();
+        }
+        if (title.isEmpty()) {
+            throw new ParseResponseException("小说详情缺少标题");
+        }
+        String image = ParseHelper.selectFirstAttrOrEmpty(doc, "meta[property='og:image']", "content");
+        if (image.isBlank()) {
+            image = extractCoverUrl(doc.selectFirst("img[src*='/media/novels/']:not(#related_novels img)"));
+        }
+        // 分享摘要包含书名等额外信息，正文简介单独放在可展开区域。
+        String description = ParseHelper.selectFirstTextOrEmpty(doc, ".novel-intro-collapse .intro-collapse-content");
+        String author = ParseHelper.selectFirstTextOrEmpty(doc, NOVEL_AUTHOR_LINK + ":not(#related_novels a)");
+        String publishTime = parsePublishTime(doc);
+        String serialStatus = ParseHelper.selectFirstTextOrEmpty(doc,
+                        "div.list-unstyled > li:matchesOwn(^(?:連載狀態|连载状态)\\s*[:：])")
+                .replaceFirst("^[^:：]+[:：]", "").trim();
+        String isEnd = switch (serialStatus) {
+            case "連載中", "连载中" -> "0";
+            case "已完結", "已完结", "完結", "完结" -> "1";
+            default -> "";
+        };
+        // 详情页的统计数字位于图标所在的列表项中，轮播里的点赞数属于其他小说。
+        String views = ParseHelper.selectFirstTextOrEmpty(doc, "ul.list-unstyled > li:has(> i.fa-eye)");
+        String likes = ParseHelper.selectFirstTextOrEmpty(doc, "ul.list-unstyled > li:has(> i.fa-heart)");
+        return new JmNovelDetail(
+                novelId, "", title, image, publishTime.isEmpty() ? 0L : Long.parseLong(publishTime),
+                description, StringUtils.defaultIfBlank(views, "0"), StringUtils.defaultIfBlank(likes, "0"),
+                isEnd, serialStatus, author,
+                parseTagLikeList(doc, "tags", "tags"), parseNovelLiked(doc, novelId), parseNovelFavorite(doc, novelId),
+                parseNovelChapters(doc), parseRelatedNovels(doc), parseNovelComments(doc, novelId)
+        );
+    }
+
+    /**
+     * 阅读页的标题由章节序号和章名组成，页眉中的书名属于整部小说。
+     */
+    public static JmNovelChapter parseNovelChapter(String html, String chapterId, String responseUrl) {
+        Document doc = parseBusinessPage(html);
+        String novelId = requireNovelPage(doc, null, chapterId);
+        doc.setBaseUri(responseUrl);
+        long ncid;
+        try {
+            ncid = Long.parseLong(chapterId);
+        } catch (NumberFormatException e) {
+            throw new ParseResponseException("小说章节 ID 无效", e);
+        }
+        String heading = ParseHelper.selectFirstTextOrEmpty(doc, "h4.novel-content");
+        String title = PATTERN_EPISODE.matcher(heading).replaceFirst("").trim();
+        Element last = doc.select(".series_drop a.series_drop_item").last();
+        String content = extractNovelContent(html);
+        String text = ParseHelper.novelContentText(content);
+        if (text.isBlank()) {
+            throw new ParseResponseException("小说章节缺少正文");
+        }
+        return new JmNovelChapter(
+                ncid, novelId, title, title, content, text, last == null ? "" : last.text(),
+                "", "", "", "", "", parseNovelFavorite(doc, novelId), parseLiked(doc, novelId),
+                parseRelatedNovels(doc)
+        );
+    }
+
+    /**
+     * 网页在两段原文之间插入广告，切分位置可能位于标签属性或 HTML 实体中。
+     * 按 div 嵌套层级定位容器的闭合标签，直接拼接源码，避免 DOM 自动补齐标签或混入广告。
+     */
+    private static String extractNovelContent(String html) {
+        Matcher div = PATTERN_NOVEL_DIV.matcher(html);
+        findNovelPart(div, "1");
+        int start = div.end();
+        findNovelPart(div, "2");
+        int end = novelContentEnd(html, start, div.start());
+        // 正文中的 div 也可能跨段，拼回原文后再匹配第二段的闭合标签。
+        String joined = html.substring(start, end) + html.substring(div.end());
+        return joined.substring(0, novelContentEnd(joined, 0, joined.length()));
+    }
+
+    private static void findNovelPart(Matcher div, String expected) {
+        while (div.find()) {
+            Matcher id = PATTERN_NOVEL_PART_ID.matcher(div.group());
+            if (id.find()) {
+                if (expected.equals(id.group(1))) {
+                    return;
+                }
+                break;
+            }
+        }
+        throw new ParseResponseException("1".equals(expected) ? "小说章节缺少正文起始部分" : "小说章节正文不完整");
+    }
+
+    private static int novelContentEnd(String html, int start, int limit) {
+        Matcher div = PATTERN_NOVEL_DIV.matcher(html).region(start, limit);
+        int depth = 1;
+        while (div.find()) {
+            if (div.group(1).isEmpty()) {
+                depth++;
+            } else if (--depth == 0) {
+                return div.start();
+            } else if (limit < html.length() && PATTERN_NOVEL_GAP.matcher(html).region(div.end(), limit).lookingAt()) {
+                // 切分点在正文 div 内部，第一段的结束位置紧邻广告或第二段。
+                return div.start();
+            }
+        }
+        throw new ParseResponseException("小说章节正文不完整");
+    }
+
+    /**
+     * 付费章节的链接指向购买弹窗，章节 ID 和顺序均以目录属性为准。
+     */
+    private static List<JmNovelChapterMeta> parseNovelChapters(Document doc) {
+        Map<Integer, JmNovelChapterMeta> chapters = new TreeMap<>();
+        for (Element link : doc.select(".episode a[data-album], .episode a[data-index]")) {
+            String id = link.attr("data-album").trim();
+            String index = link.attr("data-index").trim();
+            if (!StringUtils.isNumeric(id)) {
+                throw new ParseResponseException("小说章节 ID 无效");
+            }
+            int order = ParseHelper.parseRequiredInt(index, "小说章节序号无效");
+            // 章节序号、最新标记和上架日期都不属于标题。只移除与当前目录序号一致的前缀。
+            Element label = link.selectFirst("li");
+            String text = label == null ? link.ownText() : label.ownText();
+            String title = StringUtils.removeStart(text, index + ". ").trim();
+            String date = ParseHelper.selectFirstTextOrEmpty(link, ".hidden-xs.pull-right");
+            boolean isNew = link.selectFirst("span:matchesOwn(^最新$)") != null;
+            boolean paid = "#coinbuynovel-modal".equals(link.attr("href"));
+            chapters.putIfAbsent(order, new JmNovelChapterMeta(
+                    id, title, index, "", "", date, "", paid ? "1" : "0", "",
+                    id, title, isNew, false
+            ));
+        }
+        return List.copyOf(chapters.values());
+    }
+
+    private static List<JmRelatedNovel> parseRelatedNovels(Document doc) {
+        List<JmRelatedNovel> related = new ArrayList<>();
+        // 轮播区域还有“更多”链接，只提取带有封面的作品。
+        for (Element cover : doc.select("#related_novels .owl-comic-block .thumb-overlay-albums:has(a[href^=/novel/] img)")) {
+            Element card = cover.parent().hasClass("owl-comic-block") ? cover : cover.parent();
+            JmNovelMeta novel = parseNovelCard(card);
+            related.add(new JmRelatedNovel(novel.id(), novel.name(), novel.author(), novel.image(),
+                    0L, "", novel.lastChapterIndex(), novel.lastChapterTitle(), novel.likes(), novel.isFavorite()));
+        }
+        return related;
+    }
+
+    /**
+     * 小说详情的评论列表仅包含主评论，整本小说的章节 ID 记为 0。
+     */
+    private static List<JmNovelComment> parseNovelComments(Document doc, String novelId) {
+        Element root = doc.getElementById("novel_comments_" + novelId);
+        if (root == null) {
+            return List.of();
+        }
+        List<JmNovelComment> comments = new ArrayList<>();
+        for (JmComment comment : parseTimelineComments(root, new CommentTarget("", "", novelId, "0"))) {
+            comments.add(new JmNovelComment(
+                    comment.commentId(), comment.nid(), comment.ncid(), comment.userId(), comment.content(),
+                    0L, String.valueOf(comment.likes()), "", comment.username(), comment.nickname(),
+                    comment.photo(), comment.gender(), comment.updateAt(), "", comment.contentHtml(), comment.spoiler() ? "1" : "0"
+            ));
+        }
+        return comments;
+    }
+
+    /**
+     * 分页栏给出的是页数。只有取到真正的末页，才能用其条数计算总数。
+     */
+    public record LibraryPage<T>(int number, int lastPage, int total, List<T> items, Map<String, Object> filters) {
+        public void requirePage(int requested) {
+            if (requested <= lastPage && requested != number) {
+                throw new ParseResponseException("书库返回的页码与请求不符");
+            }
+        }
+
+        public LibraryPage<T> withLastPage(LibraryPage<T> last) {
+            // 有些线路只允许访问前若干页，超过上限后仍返回 HTTP 200 和上限页的数据。
+            if (last.number != lastPage || last.lastPage != lastPage || last.items.isEmpty()) {
+                return this;
+            }
+            return new LibraryPage<>(number, lastPage, last.total, items, filters);
+        }
+
+        public LibraryPage<T> forRequest(int requested) {
+            return requested > lastPage ? new LibraryPage<>(requested, lastPage, total, List.of(), filters) : this;
+        }
+    }
+
+    /**
+     * 解析书库作者列表，保留作者头像、背景图和更新时间。
+     */
+    public static LibraryPage<JmCreatorMeta> parseCreatorAuthors(String html) {
+        Document doc = parseBusinessPage(html);
+        Element list = requireLibraryList(doc);
+        List<JmCreatorMeta> items = new ArrayList<>();
+        for (Element link : list.select("a.author")) {
+            String id = libraryId(link.attr("href"), false);
+            String name = ParseHelper.selectFirstTextOrEmpty(link, ".info p");
+            if (name.isEmpty()) {
+                throw new ParseResponseException("书库作者缺少名称");
+            }
+            items.add(new JmCreatorMeta(id, name, libraryImageUrl(link.parent().selectFirst("img.bg-object-fit")),
+                    ParseHelper.selectFirstTextOrEmpty(link, ".info small span"), libraryImageUrl(link.selectFirst(".pic img"))));
+        }
+        if (items.isEmpty() && list.selectFirst(".post-card") != null) {
+            throw new ParseResponseException("书库返回了作品列表而非作者列表");
+        }
+        return libraryPage(doc, items, Map.of());
+    }
+
+    /**
+     * 解析书库作品列表及语言和平台筛选项。
+     */
+    public static LibraryPage<JmCreatorWorkMeta> parseCreatorWorks(String html) {
+        Document doc = parseBusinessPage(html);
+        Element list = requireLibraryList(doc);
+        List<JmCreatorWorkMeta> items = new ArrayList<>();
+        for (Element card : list.select(".post-card")) {
+            items.add(parseCreatorWorkCard(card));
+        }
+        if (items.isEmpty() && list.selectFirst("a.author") != null) {
+            throw new ParseResponseException("书库返回了作者列表而非作品列表");
+        }
+        return libraryPage(doc, items, parseCreatorFilters(doc));
+    }
+
+    private static Element requireLibraryList(Document doc) {
+        Element list = doc.selectFirst(".library-main");
+        if (list == null) {
+            throw new ParseResponseException("书库页面缺少列表区域");
+        }
+        return list;
+    }
+
+    private static <T> LibraryPage<T> libraryPage(Document doc, List<T> items, Map<String, Object> filters) {
+        int number = currentLibraryPage(doc);
+        int lastPage = parseLastPage(doc, number, "书库末页页码无效");
+        int total = number == lastPage ? (number - 1) * LIBRARY_PAGE_SIZE + items.size() : 0;
+        return new LibraryPage<>(number, lastPage, total, items, filters);
+    }
+
+    /**
+     * 从分页栏链接读取最大页码，末页本身可能没有指向当前页的链接。
+     */
+    private static int parseLastPage(Document doc, int number, String errorMessage) {
+        int lastPage = number;
+        for (Element link : doc.select(".pagination a[href]")) {
+            Matcher match = PATTERN_PAGE_LINK.matcher(link.attr("href"));
+            if (match.find()) {
+                lastPage = Math.max(lastPage, ParseHelper.parseRequiredInt(match.group(1), errorMessage));
+            }
+        }
+        return lastPage;
+    }
+
+    private static int currentLibraryPage(Document doc) {
+        if (doc.selectFirst(".pagination") == null) {
+            return 1;
+        }
+        return ParseHelper.parseRequiredInt(ParseHelper.selectFirstTextOrEmpty(doc, ".pagination li.active"), "书库当前页码无效");
+    }
+
+    /**
+     * 同一作品卡片有作品链接和作者链接。作品链接的两个路径段分别属于作者和作品。
+     */
+    private static JmCreatorWorkMeta parseCreatorWorkCard(Element card) {
+        String href = ParseHelper.selectFirstAttrOrEmpty(card, "a.pic-box", "href");
+        Matcher path = PATTERN_LIBRARY_PATH.matcher(href);
+        if (!path.matches() || path.group(2) == null) {
+            throw new ParseResponseException("书库作品链接缺少有效的作者或作品 ID");
+        }
+        return new JmCreatorWorkMeta(
+                path.group(2), ParseHelper.selectFirstTextOrEmpty(card, ".pic-text .title"),
+                libraryImageUrl(card.selectFirst(".pic-box img")),
+                ParseHelper.selectFirstTextOrEmpty(card, ".category-icon .label-sub"),
+                ParseHelper.selectFirstTextOrEmpty(card, ".gamelib_name_block .ml-auto"),
+                ParseHelper.selectFirstTextOrEmpty(card, ".gamelib_name_block a"), path.group(1)
+        );
+    }
+
+    /**
+     * 书库图片可能只有域名，缺少文件路径的占位地址不计入作品页数。
+     */
+    private static String libraryImageUrl(Element image) {
+        if (image == null) {
+            return "";
+        }
+        String src = image.attr("src").trim();
+        HttpUrl url = HttpUrl.parse(src);
+        return url != null && "/".equals(url.encodedPath()) ? "" : src;
+    }
+
+    private static String libraryId(String href, boolean work) {
+        Matcher path = PATTERN_LIBRARY_PATH.matcher(href);
+        if (!path.matches() || work != (path.group(2) != null)) {
+            throw new ParseResponseException("书库链接缺少有效的" + (work ? "作品" : "作者") + " ID");
+        }
+        return path.group(work ? 2 : 1);
+    }
+
+    /**
+     * 网页宽窄布局各有一组选择框。每组只取一次，选项沿用移动端的 JSON 字符串格式。
+     */
+    private static Map<String, Object> parseCreatorFilters(Document doc) {
+        return Map.of("language", creatorFilterOptions(doc, "change_language", "language"),
+                "source", creatorFilterOptions(doc, "change_service", "service"));
+    }
+
+    private static List<String> creatorFilterOptions(Document doc, String id, String field) {
+        Element select = doc.getElementById(id);
+        List<String> options = new ArrayList<>();
+        if (select != null) {
+            for (Element item : select.select("option[value]")) {
+                if (item.val().isBlank() || "all".equals(item.val())) {
+                    continue;
+                }
+                JsonObject option = new JsonObject();
+                option.addProperty(field, item.val());
+                option.addProperty("name", item.text());
+                options.add(option.toString());
+            }
+        }
+        return options;
+    }
+
+    /**
+     * 作者主页包含作者资料、赞助链接和当前页作品。
+     */
+    public static JmCreatorAuthorWorksPage parseCreatorAuthorWorks(String html, String creatorId, int page) {
+        Document doc = parseBusinessPage(html);
+        requireLibraryId(doc, creatorId, false);
+        Element header = doc.selectFirst(".author-header:has(.info-box)");
+        if (header == null) {
+            throw new ParseResponseException("书库缺少作者资料");
+        }
+        List<JmCreatorSponsor> sponsors = new ArrayList<>();
+        for (Element link : doc.select(".author-header a[href]:has(.label-sub)")) {
+            sponsors.add(new JmCreatorSponsor(link.attr("href"), ParseHelper.selectFirstTextOrEmpty(link, ".label-sub")));
+        }
+        Element list = requireLibraryList(doc);
+        // 仅有一页时，服务器可能对后续页码重复返回第一页。
+        int current = currentLibraryPage(doc);
+        if (page != current && page <= parseLastPage(doc, current, "书库末页页码无效")) {
+            throw new ParseResponseException("作者作品页码与请求不符");
+        }
+        List<JmCreatorRelatedWork> items = page == current
+                ? parseCreatorRelatedWorks(list, ".post-card") : List.of();
+        return new JmCreatorAuthorWorksPage("", ParseHelper.selectFirstTextOrEmpty(header, ".info-box p"), "",
+                libraryImageUrl(header.selectFirst(".pic img")), libraryImageUrl(header.selectFirst("img.bg-object-fit")),
+                sponsors, items, parseCreatorFilters(doc));
+    }
+
+    private static List<JmCreatorRelatedWork> parseCreatorRelatedWorks(Element root, String selector) {
+        List<JmCreatorRelatedWork> works = new ArrayList<>();
+        for (Element card : root.select(selector)) {
+            JmCreatorWorkMeta work = parseCreatorWorkCard(card);
+            works.add(new JmCreatorRelatedWork(work.id(), work.workImage(), work.name(), work.workDate(), work.platformName()));
+        }
+        return works;
+    }
+
+    private static void requireLibraryId(Document doc, String id, boolean work) {
+        String href = ParseHelper.selectFirstAttrOrEmpty(doc, "meta[property=og:url]", "content");
+        if (!libraryId(href, work).equals(id)) {
+            throw new ParseResponseException("书库页面与请求的 ID 不符");
+        }
+    }
+
+    private static Document requireCreatorWorkPage(String html, String workId) {
+        Document doc = parseBusinessPage(html);
+        requireLibraryId(doc, workId, true);
+        if (doc.selectFirst("article.library-works h1") == null) {
+            throw new ParseResponseException("书库作品页缺少标题");
+        }
+        return doc;
+    }
+
+    /**
+     * 从作品页读取标题、作者、发布时间和关联作品。
+     */
+    public static JmCreatorWorkInfo parseCreatorWorkInfo(String html, String workId) {
+        Document doc = requireCreatorWorkPage(html, workId);
+        return new JmCreatorWorkInfo(
+                ParseHelper.selectFirstTextOrEmpty(doc, ".library-works time"),
+                ParseHelper.selectFirstTextOrEmpty(doc, ".author-header .info-box p"),
+                ParseHelper.selectFirstTextOrEmpty(doc, ".library-works h1"),
+                parseCreatorRelatedWorks(doc, ".related-post-card")
+        );
+    }
+
+    /**
+     * 作品正文与附件共用一个区域，图片按出现顺序编号，文字保留原有段落标记。
+     */
+    public static JmCreatorWorkDetail parseCreatorWorkDetail(String html, String workId) {
+        Document doc = requireCreatorWorkPage(html, workId);
+        Element body = doc.selectFirst("article.library-works section");
+        if (body == null) {
+            throw new ParseResponseException("书库作品页缺少正文区域");
+        }
+        List<JmCreatorWorkDetail.Image> images = new ArrayList<>();
+        for (Element image : body.select(".center img")) {
+            String src = libraryImageUrl(image);
+            if (!src.isEmpty()) {
+                images.add(new JmCreatorWorkDetail.Image(images.size() + 1, src));
+            }
+        }
+        body.select(".center:has(img) + br, .center:has(img), script, style").remove();
+        // 正文两端的空段落用于隔开标题和附件，纯图片作品也会有该占位段落。
+        body.select("p:empty:first-child, p:empty:last-child").remove();
+        doc.outputSettings().prettyPrint(false);
+        String date = ParseHelper.selectFirstTextOrEmpty(doc, ".library-works time");
+        long timestamp = 0L;
+        if (!date.isEmpty()) {
+            try {
+                timestamp = LocalDateTime.parse(date.replace(' ', 'T')).toEpochSecond(ZoneOffset.ofHours(8));
+            } catch (DateTimeParseException e) {
+                throw new ParseResponseException("书库作品日期无效", e);
+            }
+        }
+        return new JmCreatorWorkDetail(workId, ParseHelper.selectFirstTextOrEmpty(doc, ".library-works h1"),
+                images.size(), images, body.html().trim(), timestamp, date);
     }
 
     /**
@@ -619,21 +1228,112 @@ public final class HtmlParser {
         return result;
     }
 
-    /**
-     * 只读取当前用户资料表单中模型所需的字段，忽略同页登录弹窗和密码控件。
-     */
-    public static JmUserProfile parseUserProfile(String html) {
+    private static Element requireProfileForm(String html) {
         Element form = parseBusinessPage(html).selectFirst("form#user_profile_form");
         if (form == null) {
             throw new ParseResponseException("缺少用户资料表单");
         }
-        String username = ParseHelper.selectFirstAttrOrEmpty(form, "input[name=username]", "value");
-        if (StringUtils.isBlank(username)) {
+        if (StringUtils.isBlank(ParseHelper.selectFirstAttrOrEmpty(form, "input[name=username]", "value"))) {
             throw new ParseResponseException("缺少用户资料表单或用户名");
         }
+        return form;
+    }
 
+    /**
+     * 网页按整张表单保存资料。保留下拉框当前值、文本域换行和模型中没有的性别字段。
+     */
+    public static Map<String, String> profileFields(String html) {
+        return profileFields(requireProfileForm(html));
+    }
+
+    private static Map<String, String> profileFields(Element form) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (Element field : form.select("input[type=text], input[type=date], select, textarea, input[name=profile_submit]")) {
+            String name = field.attr("name");
+            if (name.isBlank() || field.hasAttr("disabled") || field.hasAttr("readonly")) {
+                continue;
+            }
+            String value = switch (field.normalName()) {
+                case "textarea" -> field.wholeText();
+                case "select" -> {
+                    Element selected = field.selectFirst("option[selected]");
+                    if (selected == null) {
+                        selected = field.selectFirst("option");
+                    }
+                    yield selected == null ? "" : selected.val();
+                }
+                default -> field.val();
+            };
+            fields.put(name, value);
+        }
+        return fields;
+    }
+
+    /**
+     * 资料模型和网页使用不同字段名。只允许更新表单中已有的资料项。
+     */
+    public static Map<String, String> profileUpdates(Map<String, String> params, Map<String, String> fields) {
+        Map<String, String> updates = new LinkedHashMap<>();
+        params.forEach((key, value) -> {
+            if (StringUtils.isBlank(key) || value == null) {
+                throw new IllegalArgumentException("资料字段名不能为空，字段值不能为 null");
+            }
+            String name = switch (key) {
+                case "nickName" -> "nickname";
+                case "firstName" -> "fname";
+                case "lastName" -> "lname";
+                case "birthday" -> "bday";
+                case "relations" -> "relation";
+                case "sexuality" -> "interested";
+                case "birthPlace" -> "town";
+                case "aboutMe" -> "aboutme";
+                case "infoHere" -> "interest_hobby";
+                case "collections" -> "fav_movie_show";
+                case "ideal" -> "fav_music";
+                case "erogenic" -> "fav_book";
+                case "favorite" -> "turnon";
+                case "hate" -> "turnoff";
+                default -> key;
+            };
+            if (!fields.containsKey(name) || "username".equals(name) || "email".equals(name) || "profile_submit".equals(name)) {
+                throw new IllegalArgumentException("网页资料表单不支持修改字段：" + key);
+            }
+            if (updates.putIfAbsent(name, value) != null) {
+                throw new IllegalArgumentException("重复指定资料字段：" + name);
+            }
+        });
+        return updates;
+    }
+
+    public static void checkProfileSubmission(String html) {
+        readActionNotice(parseBusinessPage(html));
+    }
+
+    /**
+     * 逐项核对重新读取的表单，防止把回显或未生效的修改视为成功。
+     */
+    public static JmUserProfile parseSavedProfile(String html, Map<String, String> updates) {
+        Element form = requireProfileForm(html);
+        Map<String, String> saved = profileFields(form);
+        for (Map.Entry<String, String> entry : updates.entrySet()) {
+            String value = entry.getValue().replace("\r\n", "\n");
+            if (!value.equals(saved.get(entry.getKey()))) {
+                throw new ResponseException("无法确认资料字段已保存：" + entry.getKey());
+            }
+        }
+        return parseUserProfile(form);
+    }
+
+    /**
+     * 只读取当前用户资料表单中模型所需的字段，忽略同页登录弹窗和密码控件。
+     */
+    public static JmUserProfile parseUserProfile(String html) {
+        return parseUserProfile(requireProfileForm(html));
+    }
+
+    private static JmUserProfile parseUserProfile(Element form) {
         return new JmUserProfile(
-                username,
+                ParseHelper.selectFirstAttrOrEmpty(form, "input[name=username]", "value"),
                 ParseHelper.selectFirstAttrOrEmpty(form, "input[name=email]", "value"),
                 ParseHelper.selectFirstAttrOrEmpty(form, "input[name=nickname]", "value"),
                 ParseHelper.selectFirstAttrOrEmpty(form, "input[name=lname]", "value"),
@@ -656,6 +1356,29 @@ public final class HtmlParser {
                 ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=turnon]"),
                 ParseHelper.selectFirstTextOrEmpty(form, "textarea[name=turnoff]")
         );
+    }
+
+    /**
+     * 追更按钮当前状态及开启追更时需提交的更新时间。
+     */
+    public record TrackingButton(boolean tracked, String updateTime) {
+    }
+
+    public static TrackingButton parseTrackingButton(String html, String albumId) {
+        Document doc = parseBusinessPage(decodeBase64Html(html));
+        Element button = doc.getElementById("album_sertracking_" + albumId);
+        if (button == null) {
+            button = doc.getElementById("album_sertrackingMob_" + albumId);
+        }
+        if (button == null) {
+            throw new ParseResponseException("本子详情缺少对应的追更按钮");
+        }
+        boolean tracked = button.hasClass("track");
+        String updateTime = button.attr("data-sutime");
+        if (!tracked && !StringUtils.isNumeric(updateTime)) {
+            throw new ParseResponseException("追更按钮缺少有效的更新时间");
+        }
+        return new TrackingButton(tracked, updateTime);
     }
 
     /**
@@ -708,7 +1431,35 @@ public final class HtmlParser {
      */
     public static JmFavoritePage parseFavoritePage(String html, int currentPage) {
         Document doc = parseBusinessPage(html);
-        Element activeFolder = doc.selectFirst("div#folder_list li.active");
+        FavoriteFolder folder = parseFavoriteFolder(doc);
+        return new JmFavoritePage(folder.name(), folder.id(), currentPage, folder.totalItems(),
+                folder.totalPages(), parseFavoriteCard(doc), folder.folders());
+    }
+
+    /**
+     * 小说收藏与漫画收藏共用目录和总数，越界页不返回重复的末页内容。
+     */
+    public static JmNovelFavoritePage parseNovelFavoritePage(String html, int currentPage) {
+        Document doc = parseBusinessPage(html);
+        FavoriteFolder folder = parseFavoriteFolder(doc);
+        List<JmNovelMeta> content = new ArrayList<>();
+        if (currentPage <= folder.totalPages()) {
+            for (Element card : doc.select(".panel-body div[id^=favorites_novel_]")) {
+                content.add(parseNovelCard(card));
+            }
+            if (content.isEmpty()) {
+                throw new ParseResponseException("小说收藏页缺少收藏内容");
+            }
+        }
+        return new JmNovelFavoritePage(folder.name(), folder.id(), currentPage, folder.totalItems(),
+                folder.totalPages(), content, folder.folders());
+    }
+
+    private record FavoriteFolder(String name, int id, int totalItems, int totalPages, Map<String, String> folders) {
+    }
+
+    private static FavoriteFolder parseFavoriteFolder(Document doc) {
+        Element activeFolder = doc.selectFirst("#folder_list li.active");
         if (activeFolder == null) {
             throw new ParseResponseException("收藏夹页面缺少当前收藏夹");
         }
@@ -726,21 +1477,25 @@ public final class HtmlParser {
                 ));
         folderList.put("0", "全部");
 
-        // 解析当前页的收藏内容
-        List<JmAlbumMeta> content = parseFavoriteCard(doc);
-
-        return new JmFavoritePage(activeFolder.text().trim(), parseFavoriteFolderId(activeFolder),
-                currentPage, totalItems, totalPages, content, folderList);
+        return new FavoriteFolder(activeFolder.text().trim(), parseFavoriteFolderId(activeFolder),
+                totalItems, totalPages, folderList);
     }
 
     /**
      * 只检查操作后独立输出的通知脚本，忽略通用脚本中的回调定义和登录欢迎语。
      */
     public static JmFavoriteFolderResult parseFavoriteFolderResult(String html) {
-        Document doc = parseBusinessPage(html);
+        String success = readActionNotice(parseBusinessPage(html));
+        if (success == null) {
+            throw new ResponseException("无法确认收藏夹操作成功");
+        }
+        return new JmFavoriteFolderResult("ok", success);
+    }
+
+    private static String readActionNotice(Document doc) {
         String success = null;
         for (Element script : doc.select("script:not([src])")) {
-            Matcher notice = PATTERN_FOLDER_NOTICE.matcher(script.data().trim());
+            Matcher notice = PATTERN_ACTION_NOTICE.matcher(script.data().trim());
             if (!notice.matches()) {
                 continue;
             }
@@ -752,10 +1507,7 @@ public final class HtmlParser {
                 success = message;
             }
         }
-        if (success == null) {
-            throw new ResponseException("无法确认收藏夹操作成功");
-        }
-        return new JmFavoriteFolderResult("ok", success);
+        return success;
     }
 
     private static int parseFavoriteTotalItems(Document doc) {
@@ -852,14 +1604,90 @@ public final class HtmlParser {
                 doc.setBaseUri(user.attr("href"));
             }
         }
-        List<JmComment> comments = parseTimelineComments(doc, albumId);
+        List<JmComment> comments = parseTimelineComments(doc, new CommentTarget(albumId, "", "", ""));
         return new JmCommentList(comments.size(), comments);
     }
 
-    private static List<JmComment> parseTimelineComments(Document doc, String albumId) {
-        Elements timelines = doc.select(".timeline-panel > .panel-body > .timeline[data-cid]");
+    /**
+     * 详情页中的评论属于指定的小说、章节或博客。重定向后仍需核对页面中的实体 ID。
+     */
+    public static JmCommentList parsePageComments(String html, ForumQuery query, String responseUrl) {
+        Document doc = parseBusinessPage(html);
+        doc.setBaseUri(responseUrl);
+        String id = query.getEntityId();
+        boolean blog = "bid".equals(query.getIdParam());
+        String chapterId = StringUtils.defaultString(query.getChapterId());
+        if (blog) {
+            if (!id.equals(ParseHelper.selectFirstAttrOrEmpty(doc, "#blog_id", "value"))) {
+                throw new ParseResponseException("博客评论页与请求的博客 ID 不符");
+            }
+        } else {
+            requireNovelPage(doc, id, chapterId);
+        }
+        Element root = doc.getElementById((blog ? "blog_comments_" : "novel_comments_") + id);
+        if (root == null) {
+            throw new ParseResponseException("详情页缺少对应的评论区");
+        }
+
+        String count = ParseHelper.selectFirstTextOrEmpty(doc, blog ? "#total_video_comments" : "#total_novel_comments");
+        if (count.isEmpty()) {
+            count = ParseHelper.selectFirstTextOrEmpty(doc, "#total_comments");
+        }
+        // 无评论的章节只显示提示框，没有总数标签。
+        if (count.isEmpty() && root.selectFirst(".well.well-sm") != null && root.selectFirst(".timeline[data-cid]") == null) {
+            return new JmCommentList(0, List.of());
+        }
+        int total = ParseHelper.parseRequiredInt(count, "详情页评论总数缺失或无效");
+        if (total < 0) {
+            throw new ParseResponseException("详情页评论总数不能为负数");
+        }
+        // 超出范围的请求会重复返回末页。分页只统计主评论，回复不占页数。
+        int pageSize = blog ? BLOG_COMMENTS_PER_PAGE : JmConstants.PAGE_SIZE_FORUM;
+        if ((query.getPage() - 1L) * pageSize >= total) {
+            return new JmCommentList(total, List.of());
+        }
+        CommentTarget target = blog ? new CommentTarget("", id, "", "") : new CommentTarget("", "", id, chapterId);
+        List<JmComment> comments = parseTimelineComments(root, target);
+        if (comments.isEmpty()) {
+            throw new ParseResponseException("详情页缺少当前页评论");
+        }
+        return new JmCommentList(total, comments);
+    }
+
+    /**
+     * 核对请求中的小说和章节 ID。仅按章节查询时，从页面读取所属小说 ID。
+     */
+    private static String requireNovelPage(Document doc, String novelId, String chapterId) {
+        String id = ParseHelper.selectFirstAttrOrEmpty(doc, "input#novel_id", "value");
+        if (!StringUtils.isNumeric(id) || (novelId != null && !novelId.equals(id))
+                || !chapterId.equals(ParseHelper.selectFirstAttrOrEmpty(doc, "input#nc_id", "value"))) {
+            throw new ParseResponseException("小说或章节 ID 与请求不符");
+        }
+        return id;
+    }
+
+    /**
+     * 网页可能直接返回新评论 ID，也可能只返回新评论的 HTML 片段。父评论 ID 不代表本次回复。
+     */
+    public static String parseSubmittedCommentId(String cid, String code, String parentId) {
+        if (StringUtils.isNumeric(cid) && !"0".equals(cid) && !cid.equals(parentId)) {
+            return cid;
+        }
+        String id = ParseHelper.selectFirstAttrOrEmpty(Jsoup.parseBodyFragment(code), ".timeline[data-cid]", "data-cid")
+                .replace("{", "").replace("}", "").trim();
+        return StringUtils.isNumeric(id) && !"0".equals(id) && !id.equals(parentId) ? id : "";
+    }
+
+    /**
+     * 同一评论区内的主评论与回复共享所属作品和章节。
+     */
+    private record CommentTarget(String albumId, String blogId, String novelId, String chapterId) {
+    }
+
+    private static List<JmComment> parseTimelineComments(Element root, CommentTarget target) {
+        Elements timelines = root.select(".timeline-panel > .panel-body > .timeline[data-cid]");
         if (timelines.isEmpty()) {
-            timelines = doc.select("body > .timeline[data-cid], body > div > .timeline[data-cid], .timeline[data-cid]:not(.other-timelines .timeline)");
+            timelines = root.select(".timeline[data-cid]:not(.other-timelines .timeline)");
         }
         List<JmComment> comments = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -868,12 +1696,12 @@ public final class HtmlParser {
             if (commentId.isEmpty() || !seen.add(commentId)) {
                 continue;
             }
-            comments.add(parseTimelineComment(timeline, albumId, ""));
+            comments.add(parseTimelineComment(timeline, target, ""));
         }
         return comments;
     }
 
-    private static JmComment parseTimelineComment(Element timeline, String albumId, String parentCommentId) {
+    private static JmComment parseTimelineComment(Element timeline, CommentTarget target, String parentCommentId) {
         String commentId = timeline.attr("data-cid").trim()
                 .replace("{", "").replace("}", "");
         Element left = timeline.selectFirst("> .timeline-left");
@@ -906,7 +1734,7 @@ public final class HtmlParser {
 
         List<JmComment> replies = new ArrayList<>();
         for (Element reply : timeline.select(".other-timelines > .timeline[data-cid]")) {
-            replies.add(parseTimelineComment(reply, albumId, commentId));
+            replies.add(parseTimelineComment(reply, target, commentId));
         }
 
         boolean spoiler = right != null && right.selectFirst(".disclose") != null;
@@ -922,11 +1750,11 @@ public final class HtmlParser {
                 photo,
                 expinfo,
                 new JmCommentExpInfo(expinfo, "", levelNumber, null, "", null, "", List.of()),
-                albumId,
-                "",
-                "",
-                "", // ncid 仅用于小说章节，漫画评论不填写。
-                "JM" + albumId,
+                target.albumId(),
+                target.blogId(),
+                target.novelId(),
+                target.chapterId(),
+                target.albumId().isEmpty() ? "" : "JM" + target.albumId(),
                 0,
                 "",
                 "",
@@ -964,6 +1792,162 @@ public final class HtmlParser {
             return matcher.group(1).trim();
         }
         return null;
+    }
+
+    /**
+     * 任务列表每页的任务和分页栏指向的末页。
+     */
+    public record TaskPage(List<JmTaskItem> items, int lastPage) {
+    }
+
+    /**
+     * 任务面板允许为空。表单中的类型用于识别服务端回退到其他任务类型的情况。
+     */
+    public static TaskPage parseTaskPage(String html, String type, int page) {
+        Document doc = parseBusinessPage(html);
+        Element panel = doc.selectFirst(".tasks");
+        if (panel == null) {
+            throw new ParseResponseException("缺少任务列表");
+        }
+        String actual = ParseHelper.selectFirstAttrOrEmpty(doc, "form:has(input[name=task_id]) input[name=type]", "value");
+        if (StringUtils.isNotBlank(type) && !actual.isEmpty() && !type.equals(actual)) {
+            throw new ParseResponseException("任务类型与请求不符");
+        }
+        String active = ParseHelper.selectFirstTextOrEmpty(doc, ".pagination li.active");
+        if (!active.isEmpty() && ParseHelper.parseRequiredInt(active, "任务页码无效") != page) {
+            throw new ParseResponseException("任务页码与请求不符");
+        }
+        int lastPage = parseLastPage(doc, page, "任务页码无效");
+        List<JmTaskItem> tasks = new ArrayList<>();
+        for (Element row : panel.select(".tasks-row")) {
+            tasks.add(parseTaskItem(row, StringUtils.defaultIfBlank(actual, type)));
+        }
+        return new TaskPage(tasks, lastPage);
+    }
+
+    private static JmTaskItem parseTaskItem(Element row, String type) {
+        Element input = row.selectFirst("input[name=pref_value]");
+        String id = StringUtils.defaultIfBlank(row.attr("data-task_id"), input == null ? "" : input.val());
+        if (!StringUtils.isNumeric(id) || StringUtils.isBlank(type)) {
+            throw new ParseResponseException("任务缺少有效的 ID 或类型");
+        }
+        // 称号和勋章把展示内容放在标题栏，任务名称在右侧。金币和经验任务的布局相反。
+        boolean collectible = "title".equals(type) || "badge".equals(type);
+        String name = ParseHelper.selectFirstTextOrEmpty(row, collectible ? ".tasks-row-content" : ".tasks-row-title");
+        if (name.isEmpty()) {
+            throw new ParseResponseException("任务缺少名称");
+        }
+        String content = input == null ? "" : input.attr("data-title");
+        if (content.isEmpty()) {
+            content = "badge".equals(type) ? extractCoverUrl(row.selectFirst(".tasks-row-title img"))
+                    : ParseHelper.selectFirstTextOrEmpty(row, collectible ? ".tasks-row-title" : ".tasks-row-content");
+        }
+        // checked 表示选中展示的称号或勋章，进度条也不代表任务的完成标记。
+        boolean done = !row.hasClass("tasks-row-not-done")
+                && (!row.hasAttr("data-done") || "1".equals(row.attr("data-done")));
+        return new JmTaskItem(id, name, type, content, row.attr("data-coin"), "", "", "", "", "", done);
+    }
+
+    /**
+     * 读取标签屏蔽表单。勾选状态属于标签，表单的锁定提示和确认按钮决定能否修改。
+     */
+    public static JmTagBlockStatus parseTagBlockStatus(String html) {
+        Document doc = parseBusinessPage(html);
+        Element panel = doc.selectFirst(".tag-block-panel");
+        if (panel == null) {
+            throw new ParseResponseException("缺少标签屏蔽表单");
+        }
+        List<JmTagBlock> tags = new ArrayList<>();
+        for (Element input : panel.select("input[name='tag_block[]']")) {
+            Element row = input.closest("tr");
+            String tag = input.val().trim();
+            String label = row == null ? "" : ParseHelper.selectFirstTextOrEmpty(row, "td");
+            if (tag.isEmpty() || label.isEmpty()) {
+                throw new ParseResponseException("屏蔽标签缺少名称或展示名");
+            }
+            tags.add(new JmTagBlock(tag, label, input.hasAttr("checked")));
+        }
+        if (tags.isEmpty()) {
+            throw new ParseResponseException("标签屏蔽表单缺少可选标签");
+        }
+
+        // 经验进度和等级共用一个容器，只读取等级所在的直接文本。
+        Element value = doc.selectFirst(".header-profile-row:has(.header-profile-row-name:matches(^等[級级]$))"
+                + " .header-profile-row-value");
+        int level = value == null ? 0 : ParseHelper.parseRequiredInt(value.ownText(), "用户等级无效");
+        Element overlay = panel.selectFirst("#tag_block_lock_overlay");
+        boolean unlocked = overlay == null || overlay.hasClass("hidden") || hasInlineStyle(overlay, "display", "none");
+        boolean editable = unlocked && panel.selectFirst("#tag_block_confirm_btn:not([disabled])") != null
+                && panel.selectFirst("input[name='tag_block[]']:not([disabled])") != null;
+        String reason = unlocked ? "" : ParseHelper.selectFirstTextOrEmpty(overlay, ".tag-block-lock-text");
+        // 确认弹窗的时间是本次保存后的预估值，不能当作当前冷却的截止时间。
+        return new JmTagBlockStatus(editable, unlocked, level, level >= 8, reason, null, null,
+                extractVarFromScript(doc, "tagBlockConfirmNextPreview"),
+                ParseHelper.selectFirstTextOrEmpty(panel, "#tag_block_updated_at"), parseSavedTags(doc, tags), tags);
+    }
+
+    /**
+     * 已保存的选择有独立顺序。页面未给出保存列表时，按表单顺序读取勾选项。
+     */
+    private static List<String> parseSavedTags(Document doc, List<JmTagBlock> tags) {
+        String saved = extractVarFromScript(doc, "tagBlockSaved");
+        if (saved.isEmpty()) {
+            return tags.stream().filter(JmTagBlock::blocked).map(JmTagBlock::tag).toList();
+        }
+        try {
+            List<String> names = new ArrayList<>();
+            for (JsonElement item : JsonParser.parseString(saved).getAsJsonArray()) {
+                if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString() || item.getAsString().isBlank()) {
+                    throw new ParseResponseException("已保存的屏蔽标签名称无效");
+                }
+                names.add(item.getAsString());
+            }
+            return names;
+        } catch (JsonParseException | IllegalStateException e) {
+            throw new ParseResponseException("已保存的屏蔽标签列表无效", e);
+        }
+    }
+
+    /**
+     * 签到历史按下拉框的年份值筛选，展示文字中的“年”不属于参数。
+     */
+    public static List<JmDailyCheckInOption> parseDailyCheckInOptions(String html) {
+        List<JmDailyCheckInOption> options = new ArrayList<>();
+        for (Element option : parseBusinessPage(html).select("select#change_year option")) {
+            String year = option.attr("value").trim();
+            if (!year.matches("[0-9]{4}")) {
+                throw new ParseResponseException("签到年份选项无效");
+            }
+            options.add(new JmDailyCheckInOption(year));
+        }
+        if (options.isEmpty()) {
+            throw new ParseResponseException("签到历史缺少年份选项");
+        }
+        return options;
+    }
+
+    /**
+     * 网页可能在年份无效时回到当前年。先核对选中项，再按展示顺序读取月份。
+     */
+    public static List<JmDailyCheckInMonth> parseDailyCheckInMonths(String html, String year) {
+        Document doc = parseBusinessPage(html);
+        String selected = ParseHelper.selectFirstAttrOrEmpty(doc, "select#change_year option[selected]", "value");
+        if (!year.equals(selected)) {
+            throw new ParseResponseException("签到历史选中年份与请求不符");
+        }
+        Element grid = doc.selectFirst(".grid-container");
+        if (grid == null) {
+            throw new ParseResponseException("签到历史缺少月份列表");
+        }
+        List<JmDailyCheckInMonth> months = new ArrayList<>();
+        for (Element item : grid.select(".grid-item")) {
+            String label = ParseHelper.selectFirstTextOrEmpty(item, ".month-label");
+            String month = ParseHelper.extractByRegex(label, PATTERN_DAILY_MONTH, "签到月份");
+            // 未全签时显示通用占位图，不能当作该月的奖励图片。
+            String image = extractCoverUrl(item.selectFirst("img:not(.noSignInAll)"));
+            months.add(new JmDailyCheckInMonth("", year, month, StringUtils.defaultIfBlank(image, null)));
+        }
+        return months;
     }
 
     /**

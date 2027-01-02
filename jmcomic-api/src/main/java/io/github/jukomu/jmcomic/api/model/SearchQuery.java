@@ -191,7 +191,7 @@ public final class SearchQuery {
         }
 
         /**
-         * 设置主分类
+         * 设置主分类。两端的分类排行均使用该参数，搜索时仅网页端使用。
          *
          * @param category 主分类枚举
          */
@@ -201,7 +201,7 @@ public final class SearchQuery {
         }
 
         /**
-         * 设置副分类
+         * 设置副分类。需指定具体主分类，适用于两端的分类排行和网页端搜索。
          *
          * @param subCategory 副分类枚举
          */

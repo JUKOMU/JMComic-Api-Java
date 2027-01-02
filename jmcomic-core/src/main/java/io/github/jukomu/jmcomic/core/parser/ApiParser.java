@@ -10,7 +10,6 @@ import okhttp3.HttpUrl;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.jsoup.Jsoup;
-import org.jsoup.nodes.Entities;
 
 import java.util.*;
 import java.util.regex.Matcher;
@@ -990,25 +989,7 @@ public final class ApiParser {
             String title = getText(obj, "title", "");
             String content = getText(obj, "content", "");
 
-            // 将HTML内容解码为纯文本，同时保留段落/换行结构
-            String contentText = "";
-            if (!content.isEmpty()) {
-                // 1. 块级标签的闭合标签 → 双换行（段落间隔）
-                String text = content
-                        .replaceAll("(?i)</(?:div|h[1-6]|p|ul|ol|li|blockquote|pre|section|article|header|footer|" +
-                                "table|tr|td|th|dl|dt|dd|figure|figcaption|main|nav|aside|" +
-                                "details|summary|fieldset)>", "\n\n");
-                // 2. 换行标签 → 单换行
-                text = text
-                        .replaceAll("(?i)<br\\s*/?>", "\n")
-                        .replaceAll("(?i)<hr\\s*/?>", "\n\n");
-                // 3. 去除剩余标签（包括块级开始标签等）
-                text = text.replaceAll("(?i)<[^>]+>", "");
-                // 4. 解码HTML实体（&hellip; → … 等）
-                text = Entities.unescape(text);
-                // 合并多余的空行，保留段落间隔。
-                contentText = text.replaceAll("\n{3,}", "\n\n").trim();
-            }
+            String contentText = ParseHelper.novelContentText(content);
 
             String lastChapterTitle = getText(obj, "last_chapter_title", "");
             String totalFavorites = getText(obj, "total_favorites", "0");

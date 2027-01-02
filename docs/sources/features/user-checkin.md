@@ -2,11 +2,13 @@
 
 ## 登录
 
+两端查询个人收藏、追踪列表和签到记录时，都使用当前客户端的登录会话。
+
 ```java
 JmUserInfo user = client.login("username", "password");
 ```
 
-网页端登录返回的 `user.getUid()` 可以为 `null`。读取资料、查询签到状态和今日签到均使用当前 Cookie 会话，忽略传入的用户 ID。传入其他 ID 不会切换账号。
+网页端登录返回的 `JmUserInfo` 仅填充用户名，`user.getUid()` 为 `null`。读取或编辑资料、查询签到状态、签到和获取签到年份时，移动端传入当前用户 ID，网页端忽略该参数。
 
 ## 登出
 
@@ -20,9 +22,11 @@ client.logout();
 JmUserProfile profile = client.getUserProfile(user.getUid());
 ```
 
-网页端仅读取当前用户的资料表单，保留未设置生日时的 `0000-00-00`，不提交表单。
+网页端未设置生日时，`birthday()` 保留页面上的 `0000-00-00`。
 
-## 编辑用户资料（仅移动端）
+## 编辑用户资料
+
+只需传入要修改的字段。网页端会保留表单中未指定的值，提交后重新读取资料并核对修改结果。
 
 ```java
 client.editUserProfile(user.getUid(),
@@ -73,20 +77,27 @@ JmDailyCheckInResult result = client.doDailyCheckin(user.getUid(), status.dailyI
 
 原签到方法已更改签名。调用方需传入 `int` 类型的活动 ID，第三方 `JmClient` 实现还需返回 `JmDailyCheckInResult`，升级后均需重新编译。状态模型保留原十参数构造器，使用该构造器时三个补签字段均为 `null`。
 
-## 签到历史（仅移动端）
+## 签到历史
+
+两端均可获取签到年份。
 
 ```java
 List<JmDailyCheckInOption> options = client.getDailyCheckInOptions(user.getUid());
+```
+
+将年份选项的 `title()` 传给 `filterDailyCheckInList` 查询该年的签到月份。
+
+```java
 if (!options.isEmpty()) {
     // 以服务端返回的第一个年份为例
     String year = options.get(0).title();
     List<JmDailyCheckInMonth> months = client.filterDailyCheckInList(year);
     for (JmDailyCheckInMonth item : months) {
-        System.out.printf("%s 年 %s 月（ID %s）%n", item.year(), item.month(), item.id());
+        System.out.printf("%s 年 %s 月%n", item.year(), item.month());
     }
 }
 ```
 
-两个列表均保留服务端顺序。月份条目的 `id`、`year`、`month` 保留字符串原文，`img` 未提供时为 `null`。旧代码若按 `Map` 读取元素，升级后请改用模型访问器，例如 `option.title()` 或 `option.getTitle()`。
+两个列表均保留服务端顺序。月份条目的 `id`、`year`、`month` 均为字符串，网页端的 `id` 为空字符串。未提供图片或仅显示占位图时，`img` 为 `null`。旧代码若按 `Map` 读取元素，升级后请改用模型访问器，例如 `option.title()` 或 `option.getTitle()`。
 
-筛选条件为 `null` 或空白时抛出 `IllegalArgumentException`。仅服务端明确返回 `list: []` 时得到空列表。业务错误抛出 `ResponseException`，缺少响应数据或列表结构异常时抛出 `ParseResponseException`，解码异常会向调用方传递。
+筛选条件为 `null` 或空白时抛出 `IllegalArgumentException`。业务错误抛出 `ResponseException`。响应数据缺失、列表结构异常或网页选中的年份与请求不符时抛出 `ParseResponseException`。

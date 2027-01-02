@@ -2069,7 +2069,7 @@ public final class JmApiClient extends AbstractJmClient implements JmNovelClient
     // == 辅助方法 ==
 
     /**
-     * 点赞/取消点赞的底层实现，共享端点 /like。
+     * 漫画和小说共用点赞接口 /like。
      * <p>
      * 两级校验：
      * 第一级 - executePostRequest → requireSuccess() 校验外层 code == 200

@@ -1,6 +1,7 @@
 package io.github.jukomu.jmcomic.core.parser;
 
 import io.github.jukomu.jmcomic.api.exception.ParseResponseException;
+import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
 
 import java.util.Collections;
@@ -70,6 +71,20 @@ public final class ParseHelper {
     static String selectFirstAttrOrEmpty(Element root, String cssSelector, String attribute) {
         Element element = root.selectFirst(cssSelector);
         return element == null ? "" : element.attr(attribute);
+    }
+
+    /**
+     * 将完整章节 HTML 转为纯文本。Jsoup 解析时解码实体，wholeText 保留原有空白和 br 换行。
+     */
+    static String novelContentText(String content) {
+        Element body = Jsoup.parseBodyFragment(content).body();
+        body.select("hr").after("\n\n");
+        for (Element block : body.select("div, h1, h2, h3, h4, h5, h6, p, ul, ol, li, blockquote, pre, section, " +
+                "article, header, footer, table, tr, td, th, dl, dt, dd, figure, figcaption, main, nav, aside, " +
+                "details, summary, fieldset")) {
+            block.appendText("\n\n");
+        }
+        return body.wholeText().replaceAll("\n{3,}", "\n\n").trim();
     }
 
     /**
