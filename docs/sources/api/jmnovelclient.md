@@ -1,5 +1,9 @@
 # JmNovelClient 接口
 
+<div class="jm-status" data-api-status="reference"></div>
+
+[查看接口可用性和检测规则](status.md)
+
 两端均可浏览和搜索小说、读取章节正文、点赞、发表或回复评论及管理收藏。
 
 ## 方法列表
@@ -11,6 +15,7 @@
 | `getNovelChapter(String, String)` | `JmNovelChapter` | 获取章节内容 |
 | `searchNovels(String)` | `JmNovelPage` | 搜索小说 |
 | `getNovelFavorites(FavoriteQuery)` | `JmNovelFavoritePage` | 获取小说收藏夹 |
+| `toggleNovelLike(String)` | `void` | 为小说点赞 |
 | `toggleNovelFavorite(String)` | `void` | 收藏或取消收藏小说 |
 | `manageNovelFavoriteFolder(...)` | `JmFavoriteFolderResult` | 管理小说收藏文件夹 |
 | `postNovelComment(String, String, String)` | `JmComment` | 发表小说评论 |

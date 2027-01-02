@@ -1,5 +1,9 @@
 # JmClient 接口
 
+<div class="jm-status" data-api-status="reference"></div>
+
+[查看接口可用性和检测规则](status.md)
+
 `JmClient` 定义漫画、评论、收藏和用户等通用操作。调用 `JmComic.newApiClientAsync(config)` 或 `JmComic.newHtmlClientAsync(config)` 后，通过返回的 Future 获取初始化完成的客户端。
 
 ## 获取实例
@@ -77,6 +81,7 @@ try (AbstractJmClient client = JmComic.newApiClientAsync(config).join()) {
 | `getLatest(int page)` | `JmSearchPage` | 最新上架 |
 | `getRandomRecommend()` | `List<JmAlbumMeta>` | 随机推荐，仅移动端 |
 | `getPromote()` | `List<JmPromoteCategory>` | 首页推荐栏 |
+| `getPromoteList(JmPromoteCategory, int)` | `JmSearchPage` | 查询指定推荐栏的作品列表 |
 | `getWeeklyPicksList()` | `JmWeeklyPicksList` | 每周必看列表 |
 | `getWeeklyPicksDetail(String, String, int)` | `JmWeeklyPicksDetail` | 按期数 ID、分栏 ID 和页码查询，空字符串表示最新一期，保留服务端重复返回的条目 |
 | `getSerialization(int page)` | `JmSearchPage` | 已完结的全部类型连载，网页端仅第一页有数据 |

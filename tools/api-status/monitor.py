@@ -1,0 +1,116 @@
+"""在只读的 Actions 任务中运行检测。只有经过字段筛选的两份 JSON 可以交给发布任务。"""
+
+import json
+import os
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from datetime import UTC, datetime
+from pathlib import Path
+
+from status import (ACCOUNT, BEIJING, CLIENTS, FAILURES, HEAVY, METHODS, due_intervals,
+                    merge, observations, timestamp)
+
+HERE = Path(__file__).resolve().parent
+
+
+def process_env(with_account):
+    keys = ["PATH", "CLASSPATH", "HOME", "LANG", "JAVA_HOME", "LD_LIBRARY_PATH"]
+    if with_account:
+        keys.extend(("JM_USERNAME", "JM_PASSWORD"))
+    return {key: os.environ[key] for key in keys if key in os.environ}
+
+
+def java_probe(client, intervals):
+    account = ACCOUNT in intervals
+    try:
+        result = subprocess.run(
+            ["java", "-Djava.awt.headless=true", "StatusProbe", client.upper(),
+             str(account), str(HEAVY in intervals)],
+            env=process_env(account), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=360, check=True,
+        )
+        return json.loads(result.stdout)
+    except subprocess.TimeoutExpired:
+        print(f"::warning::{client} 客户端超出进程时限")
+        return {"results": {}, "stop": "budget"}
+    except (subprocess.CalledProcessError, json.JSONDecodeError):
+        # SDK 的未处理异常可能含响应正文及个人信息，禁止回显子进程异常流。
+        print(f"::warning::{client} 客户端进程未能生成报告")
+        return {"results": {}, "stop": "runner"}
+
+
+def review_html(report):
+    if report.get("stop") in {"restricted", "initialization", "runner"}:
+        return
+    results = report["results"]
+    logged_in = results.get("login", {}).get("outcome") == "ok"
+    request = {"public": [], "account": [], "samples": report["samples"]}
+    for name, result in results.items():
+        if result["outcome"] not in FAILURES:
+            continue
+        if name == "login" and result["outcome"] != "network":
+            continue
+        account = METHODS[name][1] == ACCOUNT or (logged_in and name.startswith("getCreator"))
+        if account and report.get("stop") == "auth":
+            continue
+        request["account" if account else "public"].append(name)
+    methods = request["public"] + request["account"]
+    if not methods:
+        return
+    try:
+        result = subprocess.run(
+            [sys.executable, str(HERE / "python/html_check.py")],
+            input=json.dumps(request).encode(), env=process_env(bool(request["account"])),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=200, check=True,
+        )
+        reviews = json.loads(result.stdout)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        print("::warning::Python 辅助复核未完成，已保留 Java 原生结果")
+        reviews = {}
+    for name in methods:
+        results[name]["review"] = reviews.get(name, "unavailable")
+
+
+def collect(previous, now, run_id, commit, version, force=False):
+    intervals = due_intervals(previous, now, force)
+    sample = {
+        "schemaVersion": 1, "runId": run_id, "startedAt": timestamp(now),
+        "commit": commit, "version": version, "results": {},
+    }
+    for client in CLIENTS:
+        report = java_probe(client, intervals)
+        if client == "html":
+            review_html(report)
+        sample["results"][client] = observations(report, client, intervals, datetime.now(UTC))
+    return sample
+
+
+def write_report(previous_path, output):
+    previous = None
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    if previous_path.exists():
+        previous = json.loads(previous_path.read_text(encoding="utf-8"))
+        if previous["schemaVersion"] != 1:
+            raise ValueError("统计数据版本不兼容，停止发布")
+        if previous["runId"] >= run_id:
+            print("此轮或更新的检测已归档，不重复计数")
+            return
+    now = datetime.now(UTC)
+    version = ET.parse(HERE.parents[1] / "pom.xml").getroot().findtext("{*}version")
+    sample = collect(previous or {}, now, run_id, os.environ["GITHUB_SHA"], version,
+                     os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch")
+    snapshot = merge(previous or {}, sample)
+    output.mkdir(parents=True, exist_ok=True)
+    for name, data in (("status.json", snapshot), ("sample.jsonl", sample)):
+        with (output / name).open("w", encoding="utf-8", newline="\n") as stream:
+            json.dump(data, stream, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            stream.write("\n")
+    day = now.astimezone(BEIJING).date().isoformat()
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+        print(f"day={day}", file=stream)
+    print(f"已生成 {day} 的检测结果，共 {sum(map(len, sample['results'].values()))} 项")
+
+
+if __name__ == "__main__":
+    write_report(Path(sys.argv[1]), Path(sys.argv[2]))

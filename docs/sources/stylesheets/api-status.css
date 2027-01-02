@@ -1,0 +1,159 @@
+/* 与 Material 共用主题色，文字和圆点同时传达结果。 */
+.jm-status, [data-jm-methods] {
+  --jm-ok: #168059;
+  --jm-warn: #a45b08;
+  --jm-failed: #bf3948;
+  --jm-limited: #8055b4;
+  --jm-unknown: var(--md-default-fg-color--light);
+}
+
+[data-md-color-scheme="slate"] :is(.jm-status, [data-jm-methods]) {
+  --jm-ok: #5bd2a2;
+  --jm-warn: #ffbd66;
+  --jm-failed: #ff929e;
+  --jm-limited: #c5a0fb;
+}
+
+:is(.jm-status, [data-jm-methods]) [data-state] { --jm-color: var(--jm-unknown); }
+:is(.jm-status, [data-jm-methods]) [data-state="ok"] { --jm-color: var(--jm-ok); }
+:is(.jm-status, [data-jm-methods]) :is([data-state="degraded"], [data-state="pending"]) {
+  --jm-color: var(--jm-warn);
+}
+:is(.jm-status, [data-jm-methods]) [data-state="failed"] { --jm-color: var(--jm-failed); }
+:is(.jm-status, [data-jm-methods]) [data-state="restricted"] { --jm-color: var(--jm-limited); }
+
+.jm-status-note, .jm-status-muted, .jm-status-results td > small {
+  color: var(--md-default-fg-color--light);
+  font-size: .65rem;
+}
+
+.jm-status-note, .jm-status-badge, .jm-status-results td > small, .jm-status-total {
+  font-variant-numeric: tabular-nums;
+}
+
+.jm-status-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .7rem;
+  margin: .8rem 0;
+}
+
+.jm-status-total {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  padding: .8rem;
+  border: .05rem solid var(--md-default-fg-color--lightest);
+  border-radius: .4rem;
+  font-size: .72rem;
+}
+
+.jm-status-bar, .jm-status-legend {
+  display: flex;
+  grid-column: 1 / -1;
+}
+
+.jm-status-bar {
+  overflow: hidden;
+  gap: 2px;
+  margin: .55rem 0;
+  height: .35rem;
+  border-radius: .3rem;
+}
+
+.jm-status-bar span { background-color: var(--jm-color); }
+.jm-status-legend { flex-wrap: wrap; gap: .2rem .6rem; font-size: .63rem; }
+.jm-status-badge, .jm-status-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  white-space: nowrap;
+}
+
+.jm-status-badge::before, .jm-status-legend span::before {
+  content: "";
+  width: .38rem;
+  height: .38rem;
+  border-radius: 50%;
+  background: var(--jm-color);
+}
+
+.jm-status-badge {
+  padding: .18rem .4rem;
+  min-height: 1.45rem;
+  border-radius: .25rem;
+  color: var(--jm-color);
+  background: color-mix(in srgb, var(--jm-color) 9%, transparent);
+  cursor: pointer;
+  font-size: .66rem;
+  font-weight: 600;
+}
+
+.jm-status-badge small { font-weight: 400; color: var(--md-default-fg-color); }
+.jm-status-badge:hover { box-shadow: inset 0 0 0 1px var(--jm-color); }
+.jm-status :is(button, select):focus-visible, .jm-status-badge:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 2px;
+}
+
+.jm-status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin-block: 1rem;
+  font-size: .65rem;
+}
+
+.jm-status-filters label { display: grid; gap: .2rem; flex: 1 1 6rem; }
+.jm-status-filters select {
+  padding: .4rem;
+  border: .05rem solid var(--md-default-fg-color--lighter);
+  border-radius: .25rem;
+  color: var(--md-default-fg-color);
+  background: var(--md-default-bg-color);
+  font: inherit;
+  cursor: pointer;
+}
+
+.jm-status-results { overflow-x: auto; }
+.md-typeset .jm-status-results table:not([class]) { display: table; width: 100%; margin: 0; }
+.md-typeset .jm-status-results table:not([class]) :is(td, th) {
+  padding: .5rem;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.jm-status-results td > small { display: block; margin-top: .12rem; font-size: .58rem; }
+.jm-status-cell { white-space: nowrap; }
+.jm-status-dialog {
+  width: min(21rem, 92vw);
+  padding: 1rem;
+  margin: auto;
+  border: none;
+  border-radius: .45rem;
+  color: var(--md-default-fg-color);
+  background: var(--md-default-bg-color);
+  box-shadow: var(--md-shadow-z3);
+  font-size: .72rem;
+}
+
+.jm-status-dialog::backdrop { background: rgb(10 20 40 / 45%); }
+.md-typeset .jm-status-dialog h3 { margin: 0; overflow-wrap: anywhere; }
+.jm-status-dialog dl { display: grid; grid-template-columns: auto 1fr; gap: .5rem .8rem; }
+.md-typeset .jm-status-dialog :is(dd, dt) { margin: 0; }
+.jm-status-dialog dt { color: var(--md-default-fg-color--light); }
+.jm-status-action {
+  display: block;
+  margin-left: auto;
+  padding: .3rem .9rem;
+  border-radius: .25rem;
+  cursor: pointer;
+  background: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+}
+
+@media (max-width: 36rem) {
+  .md-typeset .jm-status-results table:not([class]) :is(td, th) { padding: .4rem .2rem; }
+  .jm-status-results .jm-status-badge { flex-wrap: wrap; max-width: 4rem; gap: .15rem; }
+  .jm-status-results td > small { white-space: normal; }
+}

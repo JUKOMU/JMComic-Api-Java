@@ -1,5 +1,9 @@
 # JmCreatorClient 接口
 
+<div class="jm-status" data-api-status="reference"></div>
+
+[查看接口可用性和检测规则](status.md)
+
 `JmCreatorClient` 提供创作者和作品查询。
 
 ## 方法列表

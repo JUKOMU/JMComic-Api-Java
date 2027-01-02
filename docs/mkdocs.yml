@@ -58,6 +58,7 @@ nav:
       - 下载任务系统: advanced/download-task-system.md
       - 模块化集成: advanced/modular-integration.md
   - API 参考:
+      - 接口可用性: api/status.md
       - JmClient 接口: api/jmclient.md
       - JmDownloadClient 接口: api/jmdownloadclient.md
       - JmNovelClient 接口: api/jmnovelclient.md
@@ -70,6 +71,12 @@ nav:
 
 plugins:
   - search
+
+extra_javascript:
+  - javascripts/api-status.js
+
+extra_css:
+  - stylesheets/api-status.css
 
 markdown_extensions:
   - attr_list

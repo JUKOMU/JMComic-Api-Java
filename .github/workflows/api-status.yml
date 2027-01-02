@@ -1,0 +1,147 @@
+name: API status
+
+on:
+    schedule:
+        - cron: '7,37 * * * *'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: api-status
+    cancel-in-progress: false
+
+jobs:
+    probe:
+        # 仅运行受信任的主分支代码，PR 和其他分支不能使用检测账号。
+        if: github.ref == 'refs/heads/master' && github.repository == 'JUKOMU/JMComic-Api-Java'
+        runs-on: ubuntu-latest
+        timeout-minutes: 25
+        outputs:
+            base: ${{ steps.previous.outputs.base }}
+            day: ${{ steps.collect.outputs.day }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+
+            - name: 读取统计分支的上轮快照
+              id: previous
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  base=$(git ls-remote --refs origin refs/heads/api-status-data | cut -f1)
+                  if [[ -n "$base" ]]; then
+                    gh api "repos/$GITHUB_REPOSITORY/contents/status.json?ref=$base" \
+                      -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/previous.json"
+                  fi
+                  echo "base=$base" >> "$GITHUB_OUTPUT"
+
+            - uses: actions/setup-java@v4
+              with:
+                  distribution: temurin
+                  java-version: '17'
+                  cache: maven
+
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: '3.12'
+                  cache: pip
+                  cache-dependency-path: tools/api-status/python/requirements.txt
+
+            - name: 编译当前 SDK 和独立检测程序
+              run: |
+                  mvn -B -ntp -pl jmcomic-core -am -DskipTests -Dmaven.javadoc.skip=true \
+                    -DincludeScope=runtime package org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies
+                  sdk="jmcomic-core/target/classes:jmcomic-core/target/dependency/*"
+                  javac --release 17 -encoding UTF-8 -cp "$sdk" -d "$RUNNER_TEMP/probe" tools/api-status/java/*.java
+                  echo "CLASSPATH=$RUNNER_TEMP/probe:$sdk" >> "$GITHUB_ENV"
+
+            - name: 安装可选的 Python 网页复核依赖
+              continue-on-error: true
+              run: python -m pip install -r tools/api-status/python/requirements.txt
+
+            - name: 检测并生成公开数据
+              id: collect
+              env:
+                  JM_USERNAME: ${{ secrets.JM_USERNAME }}
+                  JM_PASSWORD: ${{ secrets.JM_PASSWORD }}
+              run: python tools/api-status/monitor.py "$RUNNER_TEMP/previous.json" "$RUNNER_TEMP/report"
+
+            - uses: actions/upload-artifact@v4
+              if: steps.collect.outputs.day != ''
+              with:
+                  name: api-status
+                  path: |
+                      ${{ runner.temp }}/report/status.json
+                      ${{ runner.temp }}/report/sample.jsonl
+                  if-no-files-found: error
+                  overwrite: true
+                  retention-days: 1
+
+    archive:
+        needs: probe
+        if: needs.probe.outputs.day != ''
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ needs.probe.outputs.base || github.sha }}
+                  path: stats
+                  # 归档量随时间增长，只需要快照和当前日期的追加目标。
+                  sparse-checkout-cone-mode: false
+                  sparse-checkout: |
+                      /status.json
+                      /history/*/${{ needs.probe.outputs.day }}.jsonl
+
+            - uses: actions/download-artifact@v4
+              with:
+                  name: api-status
+                  path: report
+
+            - name: 发布当轮快照并追加北京时间当日的观测记录
+              working-directory: stats
+              env:
+                  BASE: ${{ needs.probe.outputs.base }}
+                  DAY: ${{ needs.probe.outputs.day }}
+              run: |
+                  set -euo pipefail
+                  if [[ -z "$BASE" ]]; then
+                    git switch --orphan api-status-data
+                  fi
+                  month=${DAY:0:7}
+                  mkdir -p "history/$month"
+                  cp ../report/status.json status.json
+                  cat ../report/sample.jsonl >> "history/$month/$DAY.jsonl"
+                  git config user.name 'github-actions[bot]'
+                  git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+                  git add -- status.json "history/$month/$DAY.jsonl"
+                  git commit -m 'ci: 更新 API 可用性统计'
+                  git push origin HEAD:refs/heads/api-status-data
+
+    # 数据分支可直接供文档读取。只有显式启用后才占用仓库的 Pages 站点。
+    pages:
+        needs: archive
+        if: vars.API_STATUS_PAGES == 'true'
+        runs-on: ubuntu-latest
+        permissions:
+            pages: write
+            id-token: write
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+        steps:
+            - uses: actions/download-artifact@v4
+              with:
+                  name: api-status
+                  path: report
+            - run: mkdir public && cp report/status.json public/status.json
+            - uses: actions/upload-pages-artifact@v3
+              with:
+                  path: public
+            - uses: actions/deploy-pages@v4
+              id: deployment
