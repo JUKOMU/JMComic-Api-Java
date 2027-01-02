@@ -5,8 +5,8 @@
 ```groovy
 // build.gradle (app)
 dependencies {
-    implementation 'io.github.jukomu:jmcomic-core:v2.0.2'
-    implementation 'io.github.jukomu:jmcomic-android-support:v2.0.2'
+    implementation 'io.github.jukomu:jmcomic-core:v2.1.0'
+    implementation 'io.github.jukomu:jmcomic-android-support:v2.1.0'
 }
 ```
 
